@@ -177,6 +177,9 @@ def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
         features = compute_features(history, config.candle_minutes)
         if features is None:
             continue
+        # Match the live scanner's ordinary (non-forced) signal window.
+        if not (time(9, 20) <= features.bar_end.time() <= time(15, 0)):
+            continue
         signal_day = frame.index[pos].date()
         for engine_id in selected:
             if engine_id in one_per_day and signal_day in signaled_days[engine_id]:
