@@ -11,11 +11,13 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import time
 
+import numpy as np
 import pandas as pd
 
 from .config import IST
 from .common import Ctx, SymbolInfo
-from .indicators import add_indicators, compute_features
+from .indicators import Features
+from .morning_breakout_research import add_morning_breakout_features
 from .signal_engines import ema_cross, donchian, opening_range, morning_v1, hybrid
 from .signal_engines.base import directional_round
 
@@ -52,13 +54,80 @@ def _validate_frame(frame: pd.DataFrame) -> pd.DataFrame:
     out = frame.loc[:, required].copy()
     out.index = out.index.tz_convert(IST)
     values = out.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
-    if not all(math.isfinite(float(value)) for value in values.ravel()):
+    if not np.isfinite(values).all():
         raise ValueError("historical OHLCV contains missing or non-finite values")
     if ((out["volume"] < 0).any() or (out["high"] < out["low"]).any()
             or (out["high"] < out[["open", "close"]].max(axis=1)).any()
             or (out["low"] > out[["open", "close"]].min(axis=1)).any()):
         raise ValueError("historical OHLCV contains impossible bars")
     return out
+
+
+def _add_replay_features(frame: pd.DataFrame) -> pd.DataFrame:
+    """Precompute indicators and Morning V1 context once per symbol."""
+    enriched = add_morning_breakout_features(frame)
+    slot = enriched.index.hour * 60 + enriched.index.minute
+    same_slot = enriched["volume"].groupby(slot).transform(
+        lambda values: values.shift(1).rolling(5, min_periods=3).mean()
+    )
+    fallback = enriched["volume"].shift(1).rolling(20, min_periods=1).mean()
+    baseline = same_slot.where(same_slot.notna() & (same_slot > 0), fallback)
+    enriched["rvol"] = (
+        enriched["volume"] / baseline.replace(0, np.nan)
+    ).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+    return enriched
+
+
+def _features_at(enriched: pd.DataFrame, pos: int, candle_minutes: int = 5):
+    """O(1) feature extraction after one vectorized indicator pass."""
+    if pos < 44:
+        return None
+    window = enriched.iloc[pos - 44:pos + 1]
+    required = ("open", "high", "low", "close", "volume")
+    ohlcv = window.loc[:, required].to_numpy(dtype=float)
+    if not np.isfinite(ohlcv).all():
+        return None
+    op, hi, lo, cl, vol = ohlcv.T
+    if ((vol < 0).any() or (hi < lo).any()
+            or (hi < np.maximum(op, cl)).any()
+            or (lo > np.minimum(op, cl)).any()):
+        return None
+    row = enriched.iloc[pos]
+    needed = [row.ema9, row.ema21, row.vwap, row.rsi, row.adx,
+              row.pdi, row.mdi, row.atr, row.close, row.rvol]
+    if any(pd.isna(value) or not np.isfinite(float(value)) for value in needed):
+        return None
+    if (row.atr <= 0 or row.close <= 0 or not 0 <= row.rsi <= 100
+            or not 0 <= row.adx <= 100 or row.pdi < 0 or row.mdi < 0):
+        return None
+    slope_ref = float(enriched["ema21"].iloc[pos - 3])
+    rsi_prev = float(enriched["rsi"].iloc[pos - 1])
+    adx_prev2 = float(enriched["adx"].iloc[pos - 2])
+    if not all(np.isfinite(value) for value in (slope_ref, rsi_prev, adx_prev2)):
+        return None
+    diff = (enriched["ema9"].iloc[pos - 20:pos + 1]
+            - enriched["ema21"].iloc[pos - 20:pos + 1]).to_numpy(dtype=float)
+    signs = np.sign(diff)
+    flips = np.nonzero(np.diff(signs) != 0)[0]
+    n_cross = int(len(flips))
+    cross_age = int((len(signs) - 1) - (flips[-1] + 1)) if n_cross else None
+    rng = float(row.high - row.low)
+    body = abs(float(row.close - row.open))
+    return Features(
+        bar_ts=enriched.index[pos],
+        bar_end=enriched.index[pos] + pd.Timedelta(minutes=candle_minutes),
+        open=float(row.open), high=float(row.high), low=float(row.low), close=float(row.close),
+        volume=float(row.volume), ema9=float(row.ema9), ema21=float(row.ema21),
+        ema21_slope=float(row.ema21 - slope_ref), vwap=float(row.vwap),
+        rsi=float(row.rsi), rsi_prev=rsi_prev, adx=float(row.adx),
+        adx_prev2=adx_prev2, adx_max10=float(enriched["adx"].iloc[pos - 9:pos + 1].max()),
+        pdi=float(row.pdi), mdi=float(row.mdi), atr=float(row.atr),
+        atr_pct=float(row.atr / row.close * 100), rvol=float(row.rvol),
+        crosses20=n_cross, cross_age=cross_age,
+        body_frac=(body / rng) if rng > 0 else 0.0,
+        close_pos=(float(row.close - row.low) / rng) if rng > 0 else 0.5,
+        range_atr=(rng / float(row.atr)) if rng > 0 else 0.0,
+    )
 
 
 def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
@@ -114,12 +183,10 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
         hit_stop = lo <= stop if side > 0 else hi >= stop
         hit_target = (hi >= target if side > 0 else lo <= target) if target is not None else False
         if hit_stop:
-            # Stop-first on same-bar collisions; adverse opening gaps get worse fills.
             exit_price = min(op, stop) if side > 0 else max(op, stop)
             exit_ts, exit_reason = ts, "SL"
             break
         if hit_target:
-            # Do not award a better-than-target fill on a favorable opening gap.
             exit_price = target
             exit_ts, exit_reason = ts, "TP"
             break
@@ -132,34 +199,19 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
         return None
     gross_points = side * (exit_price - entry)
     return {
-        "engine": engine_id,
-        "symbol": info.symbol,
-        "side": signal.side,
-        "signal_bar_ts": signal_ts.isoformat(),
-        "entry_bar_ts": entry_ts.isoformat(),
-        "entry": entry,
-        "stop": stop,
-        "target": target,
-        "exit_bar_ts": exit_ts.isoformat(),
-        "exit": exit_price,
-        "exit_reason": exit_reason,
-        "bars_held": bars_held,
-        "signal_atr": atr,
-        "risk_points": risk,
-        "gross_points": gross_points,
-        "gross_r": gross_points / risk,
-        "gross_return_pct": gross_points / entry * 100.0,
+        "engine": engine_id, "symbol": info.symbol, "side": signal.side,
+        "signal_bar_ts": signal_ts.isoformat(), "entry_bar_ts": entry_ts.isoformat(),
+        "entry": entry, "stop": stop, "target": target,
+        "exit_bar_ts": exit_ts.isoformat(), "exit": exit_price,
+        "exit_reason": exit_reason, "bars_held": bars_held,
+        "signal_atr": atr, "risk_points": risk, "gross_points": gross_points,
+        "gross_r": gross_points / risk, "gross_return_pct": gross_points / entry * 100.0,
     }
 
 
 def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
                   engine_ids=None, config: ReplayConfig = ReplayConfig()) -> list[dict]:
-    """Replay each engine causally over one symbol's completed 5m OHLCV history.
-
-    Overlapping engine signals are intentionally retained for independent
-    research. No portfolio-level concurrency or option-premium assumptions are
-    applied here.
-    """
+    """Replay each engine causally over one symbol's completed 5m OHLCV history."""
     frame = _validate_frame(raw_frame)
     if (config.max_bars < 1 or config.stop_atr <= 0 or config.target_r <= 0
             or config.morning_stop_atr <= 0):
@@ -168,18 +220,17 @@ def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
     unknown = set(selected) - set(REPLAY_ENGINES)
     if unknown:
         raise ValueError(f"unknown engine IDs: {sorted(unknown)}")
-    enriched = add_indicators(frame)
+    enriched = _add_replay_features(frame)
     trades = []
     one_per_day = {"G", "MORNING_V1"}
     signaled_days = {engine_id: set() for engine_id in selected}
     for pos in range(44, len(enriched) - 1):
-        history = enriched.iloc[:pos + 1]
-        features = compute_features(history, config.candle_minutes)
+        features = _features_at(enriched, pos, config.candle_minutes)
         if features is None:
             continue
-        # Match the live scanner's ordinary (non-forced) signal window.
         if not (time(9, 20) <= features.bar_end.time() <= time(15, 0)):
             continue
+        history = enriched.iloc[:pos + 1]
         signal_day = frame.index[pos].date()
         for engine_id in selected:
             if engine_id in one_per_day and signal_day in signaled_days[engine_id]:
@@ -189,8 +240,6 @@ def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
             if signal is None:
                 continue
             if engine_id in one_per_day:
-                # Mirror the live DB-backed daily signal cap even when the
-                # next bar is missing and no replay trade can be filled.
                 signaled_days[engine_id].add(signal_day)
             trade = _simulate_one(signal, frame, pos, info, engine_id, config)
             if trade is not None:
@@ -199,7 +248,6 @@ def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
 
 
 def summarize_replay(trades: list[dict]) -> dict:
-    """Return per-engine count, win rate, expectancy, profit factor and drawdown."""
     grouped = defaultdict(list)
     for trade in trades:
         grouped[trade["engine"]].append(trade)
@@ -217,9 +265,7 @@ def summarize_replay(trades: list[dict]) -> dict:
         gross_profit = sum(wins)
         gross_loss = abs(sum(losses))
         report[engine_id] = {
-            "trades": len(rows),
-            "wins": len(wins),
-            "losses": len(losses),
+            "trades": len(rows), "wins": len(wins), "losses": len(losses),
             "win_rate_pct": round(100.0 * len(wins) / len(rows), 2) if rows else 0.0,
             "expectancy_r": round(sum(results) / len(results), 4) if rows else 0.0,
             "profit_factor": round(gross_profit / gross_loss, 4) if gross_loss else (None if gross_profit == 0 else "inf"),
