@@ -231,9 +231,6 @@ def _safe_config():
         "atr_period": config.IND.atr_n,
         "engines": {
             "A": config.ENABLE_ENGINE_A,
-            "D": config.ENABLE_ENGINE_D,
-            "G": config.ENABLE_ENGINE_G,
-            "MORNING_V1": config.ENABLE_MORNING_V1,
             "HYBRID": config.ENABLE_HYBRID,
         },
         "option_min_days": config.OPTION_MIN_DAYS,
@@ -334,8 +331,7 @@ def readiness():
         return unavailable("application_not_initialized")
     if not config.RUN_SCHEDULER:
         return unavailable("scheduler_disabled")
-    if not any((config.ENABLE_ENGINE_A, config.ENABLE_ENGINE_D, config.ENABLE_ENGINE_G,
-                config.ENABLE_MORNING_V1, config.ENABLE_HYBRID)):
+    if not any((config.ENABLE_ENGINE_A, config.ENABLE_HYBRID)):
         return unavailable("all_engines_disabled")
     if not config.UPSTOX_TOKEN:
         return unavailable("upstox_token_missing")
@@ -580,7 +576,7 @@ def readiness():
             "last_cycle_result": scanner_health["last_cycle_result"],
             "paused": scanner_health["paused"],
             "standby_during_rolling_deploy": scanner_health["scanner_standby"],
-            "strategy_enabled": any((config.ENABLE_ENGINE_A, config.ENABLE_ENGINE_D, config.ENABLE_ENGINE_G, config.ENABLE_MORNING_V1, config.ENABLE_HYBRID)),
+            "strategy_enabled": any((config.ENABLE_ENGINE_A, config.ENABLE_HYBRID)),
         },
         "upstox": {
             "token_configured": bool(config.UPSTOX_TOKEN),
@@ -730,8 +726,8 @@ def force(request: Request, module: str = "all"):
         return error
     if not _auth(request):
         return JSONResponse(status_code=401, content={"error": "unauthorized"})
-    if module not in ("all", "A", "D", "G", "MORNING_V1", "HYBRID"):
-        return JSONResponse(status_code=400, content={"error": "module must be all, A, D, G, MORNING_V1 or HYBRID"})
+    if module not in ("all", "A", "HYBRID"):
+        return JSONResponse(status_code=400, content={"error": "module must be all, A or HYBRID"})
 
     def run():
         result = candidate.run_boundary(datetime.now(IST), only=None if module == "all" else module, force=True)

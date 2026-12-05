@@ -1,3 +1,3 @@
-"""Independent completed-candle signal engines A, D, G, Morning V1 and Hybrid."""
+"""Active completed-candle signal engines retained in the bot."""
 
-ENGINE_IDS = ("A", "D", "G", "MORNING_V1", "HYBRID")
+ENGINE_IDS = ("A", "HYBRID")

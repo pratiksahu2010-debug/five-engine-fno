@@ -1,7 +1,7 @@
-"""Five-engine scanner built on the legacy Upstox/Neon/Telegram infrastructure.
+"""Two-engine scanner built on the legacy Upstox/Neon/Telegram infrastructure.
 
 The scanner fetches one completed 5m OHLCV snapshot per underlying and evaluates
-A, D, G, Morning V1 and Hybrid independently against that immutable snapshot.
+Engine A and Hybrid independently against that immutable snapshot.
 The old Normal-only state machine is intentionally not imported or used.
 """
 from __future__ import annotations
@@ -28,7 +28,7 @@ from .market_stream import UpstoxMarketStream
 from .options import (initial_option_tracking, snapshot_metrics, validate_option_liquidity,
                      stream_quote_snapshot, update_option_tracking)
 from .scanner_lease import ScannerLease
-from .signal_engines import ema_cross, donchian, opening_range, morning_v1, hybrid
+from .signal_engines import ema_cross, hybrid
 from .telegram import format_signal, send
 from .tracker import measure_excursions, measure_target_times, simulate
 from .universe import Universe, build_universe, nearby_options
@@ -37,21 +37,14 @@ log = logging.getLogger("engine")
 OHLCV = ["open", "high", "low", "close", "volume"]
 MODULES = {
     "A": ema_cross,
-    "D": donchian,
-    "G": opening_range,
-    "MORNING_V1": morning_v1,
     "HYBRID": hybrid,
 }
 ENGINE_ENABLED = {
     "A": config.ENABLE_ENGINE_A,
-    "D": config.ENABLE_ENGINE_D,
-    "G": config.ENABLE_ENGINE_G,
-    "MORNING_V1": config.ENABLE_MORNING_V1,
     "HYBRID": config.ENABLE_HYBRID,
 }
 # These controls affect only their named engine; no engine is a gate for another.
-ENGINE_COOLDOWN_BARS = {"A": 0, "D": 0, "G": 0, "MORNING_V1": 0, "HYBRID": 0}
-ONE_PER_SYMBOL_PER_DAY = {"G", "MORNING_V1"}
+ENGINE_COOLDOWN_BARS = {"A": 0, "HYBRID": 0}
 
 
 def floor5(now: datetime) -> datetime:
@@ -517,14 +510,6 @@ class Engine:
                 open_by_symbol = {}
                 for open_row in open_rows:
                     open_by_symbol.setdefault(open_row.get("symbol", ""), []).append(open_row)
-                try:
-                    signaled_symbols = (
-                        self.store.symbols_today(module_id, now.date())
-                        if module_id in ONE_PER_SYMBOL_PER_DAY else set()
-                    )
-                except Exception:
-                    log.exception("could not batch-load daily signal symbols for engine %s", module_id)
-                    signaled_symbols = set()
                 evaluate_started = _time.monotonic()
                 module_open_rows = []
                 for symbol, (frame, features) in prepared.items():
@@ -538,9 +523,6 @@ class Engine:
                     if self.paused and not force:
                         diag["scope"] = "paused"
                         diag["rejects"]["paused"] += 1
-                        continue
-                    if module_id in ONE_PER_SYMBOL_PER_DAY and symbol in signaled_symbols:
-                        diag["rejects"]["one_per_symbol_per_day"] += 1
                         continue
                     cooldown = ENGINE_COOLDOWN_BARS.get(module_id, 0)
                     if cooldown and _cooldown_active(features.bar_ts, self.store.last_signal_ts(module_id, symbol), cooldown):
@@ -593,7 +575,7 @@ class Engine:
         except Exception as exc:
             self.last_cycle_error = f"{type(exc).__name__}: {str(exc)[:240]}"
             self.last_error = self.last_cycle_error
-            log.exception("five-engine scan failed")
+            log.exception("two-engine scan failed")
             raise
         finally:
             self.last_cycle_completed_at = datetime.now(IST).isoformat(timespec="seconds")

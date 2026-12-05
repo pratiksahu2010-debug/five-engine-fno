@@ -1,4 +1,4 @@
-"""Run the offline five-engine replay against a timestamped OHLCV CSV.
+"""Run the offline two-engine replay against a timestamped OHLCV CSV.
 
 Example:
 python scripts/replay_csv.py --csv data/reliance_5m.csv --symbol RELIANCE \
@@ -23,21 +23,13 @@ from app.replay import ReplayConfig, replay_symbol, summarize_replay
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Offline causal replay for the five F&O signal engines")
+    parser = argparse.ArgumentParser(description="Offline causal replay for Engine A and Hybrid")
     parser.add_argument("--csv", required=True, help="CSV with timestamp, open, high, low, close, volume")
     parser.add_argument("--symbol", required=True)
     parser.add_argument("--instrument-key", default="HISTORICAL_CSV")
     parser.add_argument("--tick", type=float, default=0.05)
     parser.add_argument("--timestamp-column", default="timestamp")
-    parser.add_argument("--engines", default="A,D,G,MORNING_V1,HYBRID")
-    parser.add_argument(
-        "--morning-native", action="store_true",
-        help="Replay only Morning V1 with its separate 2.5 ATR stop and no fixed target",
-    )
-    parser.add_argument(
-        "--include-morning-native", action="store_true",
-        help="Include baseline and native-stop Morning V1 variants in one pass",
-    )
+    parser.add_argument("--engines", default="A,HYBRID")
     parser.add_argument("--trades-out", default="replay_trades.csv")
     args = parser.parse_args()
 
@@ -57,8 +49,7 @@ def main():
     )
     trades = replay_symbol(
         info, data, engine_ids=engines,
-        config=ReplayConfig(morning_native=args.morning_native),
-        include_morning_native=args.include_morning_native,
+        config=ReplayConfig(),
     )
     summary = summarize_replay(trades)
     pd.DataFrame(trades).to_csv(args.trades_out, index=False)
