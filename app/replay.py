@@ -287,7 +287,10 @@ def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
     if unknown:
         raise ValueError(f"unknown engine IDs: {sorted(unknown)}")
     enriched = _add_replay_features(frame)
-    candidate_context = _candidate_context(enriched) if prefilter else None
+    candidate_context = (
+        _candidate_context(enriched)
+        if prefilter and {"ema9", "ema21"}.issubset(enriched.columns) else None
+    )
     trades = []
     one_per_day = {"G", "MORNING_V1"}
     signaled_days = {engine_id: set() for engine_id in selected}
@@ -298,13 +301,17 @@ def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
         if not (time(9, 20) <= features.bar_end.time() <= time(15, 0)):
             continue
         signal_day = frame.index[pos].date()
-        candidates = _candidate_engines(pos, features, candidate_context) if prefilter else set(selected)
+        candidates = (
+            _candidate_engines(pos, features, candidate_context)
+            if candidate_context is not None else set(selected)
+        )
         history = None
         for engine_id in selected:
             if engine_id in one_per_day and signal_day in signaled_days[engine_id]:
                 continue
             strategy = REPLAY_ENGINES[engine_id]
-            if (prefilter and strategy is _ORIGINAL_REPLAY_ENGINES.get(engine_id)
+            if (candidate_context is not None
+                    and strategy is _ORIGINAL_REPLAY_ENGINES.get(engine_id)
                     and engine_id not in candidates):
                 continue
             if history is None:
