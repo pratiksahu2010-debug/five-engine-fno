@@ -1,26 +1,28 @@
-# Five Engine F&O Research Bot
+# Five Engine F&O Signal Bot
 
-A modular, signal-only NSE F&O research platform with five independent engines: A (EMA crossover), D (Donchian breakout), G (opening-range breakout), Morning V1, and Hybrid.
+A signal-only NSE F&O bot using the existing application architecture from [nse_upstox_signal_bot](https://github.com/pratiksahu2010-debug/nse_upstox_signal_bot), with five newly designed independent signal engines: A, D, G, Morning V1, and Hybrid.
 
-**Safety:** this project is research and signal generation only. It must not place, modify, or cancel orders.
+**This is not a new broker/infrastructure design.** Reuse the existing Upstox, WebSocket, scheduler, Neon, Telegram polling, option-resolution, tracking, FastAPI, Render, and test architecture. Replace the old Normal-only strategy path with the five independent engines.
 
-## Architecture
+## Actual data path
 
-See [Five-engine architecture blueprint](docs/FIVE_ENGINE_ARCHITECTURE.md) for package boundaries, engine rules, market-data design, validation protocol, and implementation sequence.
+- Upstox REST supplies instrument-master data and completed 5-minute OHLCV candles.
+- Upstox Market Data Feed V3 WebSocket supplies supplementary quote and feed-health data. It does not trigger signals.
+- Neon PostgreSQL stores signals, engine state, notification state, and outcomes.
+- Telegram Bot API uses getUpdates long polling; no webhook.
+- FastAPI + Gunicorn/Uvicorn runs on Render using one application worker.
 
-## Intended stack
+**No Dhan failover is used or planned.** Do not add Dhan credentials, adapters, or failover logic.
 
-- Python 3.11 and FastAPI
-- Upstox market-data WebSocket primary
-- Dhan market-data/history failover
-- Completed 5-minute candles as the only signal trigger input
-- Neon PostgreSQL persistence
-- Telegram Bot API polling (not webhooks)
-- Render hosting configuration
+## Engines
 
-## Development status
+- A — EMA crossover
+- D — Donchian breakout
+- G — Opening-range breakout
+- Morning V1 — morning trend breakout
+- Hybrid — EMA/VWAP/ADX research setup
 
-This repository is being initialized incrementally. Engine logic is not considered implemented or validated merely because its rules appear in the blueprint. Each engine must have unit tests and chronological historical replay before it can be evaluated for operational use.
+See [the architecture and reuse map](docs/FIVE_ENGINE_ARCHITECTURE.md) for the detailed source-to-target module mapping, rules, validation, and implementation order.
 
 ## Safety and deployment policy
 
