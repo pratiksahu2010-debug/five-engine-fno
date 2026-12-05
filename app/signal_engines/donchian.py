@@ -39,7 +39,7 @@ def evaluate(info: SymbolInfo, df: pd.DataFrame, f: Features, ctx: Ctx | None = 
             return None, "trend_alignment"
         if f.rsi <= 55:
             return None, "rsi_direction"
-        if f.adx <= 18:
+        if not math.isfinite(f.adx) or f.adx <= 18:
             return None, "adx_min"
         if f.rvol < 1.5:
             return None, "rvol_min"
