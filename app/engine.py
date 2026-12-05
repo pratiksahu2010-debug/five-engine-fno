@@ -114,6 +114,7 @@ class Engine:
         self._stream_keys: list[str] = []
         self._stream_keys_dirty = False
         self._last_outbox_poll_at = None
+        self._prewarmed_day = None
 
     def ensure_universe(self, now: datetime):
         today = now.strftime("%Y-%m-%d")
@@ -144,6 +145,32 @@ class Engine:
             self.store.expire_old(now.date())
         except Exception:
             log.exception("could not expire previous-session signals")
+
+    def prewarm(self, now: datetime):
+        """Warm the validated universe before the open without running signal scans."""
+        if now.weekday() >= 5 or not (ENGINE_CFG.prewarm_nse <= now.time() < time(9, 15)):
+            return
+        if self._prewarmed_day == now.date():
+            return
+        self.ensure_universe(now)
+        if self.uni is None or not getattr(self.uni, "ready", True):
+            return
+        states = [state for state in self.states.values() if state.warm_day != now.date()]
+        started = _time.monotonic()
+        with ThreadPoolExecutor(max_workers=ENGINE_CFG.workers) as pool:
+            futures = {pool.submit(self._warm, state, now): state for state in states}
+            for future in as_completed(futures):
+                state = futures[future]
+                try:
+                    future.result()
+                except Exception as exc:
+                    state.err = f"{type(exc).__name__}: {str(exc)[:120]}"
+                    state.warm_retry_at = now + timedelta(minutes=5)
+                    log.warning("prewarm failed for %s: %s", state.info.symbol, type(exc).__name__)
+        self._prewarmed_day = now.date()
+        warmed = sum(state.warm_day == now.date() for state in self.states.values())
+        log.info("prewarm complete: warmed=%d/%d duration=%.2fs",
+                 warmed, len(self.states), _time.monotonic() - started)
 
     def _warm(self, state: SymbolState, now: datetime):
         from_date = now.date() - timedelta(days=14)
@@ -435,7 +462,10 @@ class Engine:
         try:
             self.scanner_lease.start_heartbeat()
             if not force and (now.weekday() >= 5 or now.time() < time(7, 30)
+                              or floor5(now).time() < time(9, 20)
                               or floor5(now).time() > time(15, 20)):
+                if now.weekday() < 5 and time(7, 30) <= now.time() < time(9, 20):
+                    self.ensure_universe(now)
                 return {"session": {"scope": "idle", "signals": 0}}
             self.ensure_universe(now)
             if self.uni is None or not getattr(self.uni, "ready", True):
