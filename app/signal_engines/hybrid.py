@@ -35,7 +35,7 @@ def evaluate(info: SymbolInfo, df: pd.DataFrame, f: Features, ctx: Ctx | None = 
             return None, "di_direction"
         if f.atr_pct > 0.40:
             return None, "atr_pct_max"
-        if f.rvol < 1.0:
+        if not math.isfinite(f.rvol) or f.rvol < 1.0:
             return None, "call_rvol_min"
         if vwap_distance_pct > 0.30:
             return None, "call_vwap_distance"
