@@ -16,6 +16,7 @@ from typing import Callable, Optional
 
 import pandas as pd
 
+from . import config
 from .common import Ctx, Signal, SymbolInfo
 from .config import (
     ENGINE as ENGINE_CFG, IST, UPSTOX_STREAM_ENABLED, OPTION_MIN_DAYS,
@@ -38,6 +39,13 @@ MODULES = {
     "G": opening_range,
     "MORNING_V1": morning_v1,
     "HYBRID": hybrid,
+}
+ENGINE_ENABLED = {
+    "A": config.ENABLE_ENGINE_A,
+    "D": config.ENABLE_ENGINE_D,
+    "G": config.ENABLE_ENGINE_G,
+    "MORNING_V1": config.ENABLE_MORNING_V1,
+    "HYBRID": config.ENABLE_HYBRID,
 }
 # These controls affect only their named engine; no engine is a gate for another.
 ENGINE_COOLDOWN_BARS = {"A": 0, "D": 0, "G": 0, "MORNING_V1": 0, "HYBRID": 0}
@@ -327,6 +335,10 @@ class Engine:
                 from collections import Counter
                 diag["rejects"] = Counter()
                 self.diag[module_id] = diag
+                if not ENGINE_ENABLED.get(module_id, False):
+                    diag["scope"] = "disabled"
+                    output[module_id] = diag
+                    continue
                 if self.paused and not force:
                     diag["scope"] = "paused"
                     diag["rejects"]["paused"] += len(prepared)
@@ -412,7 +424,7 @@ class Engine:
                 "configured": len(getattr(self.uni, "configured_symbols", []) or []) if self.uni else 0,
                 "validated": len(self.uni.normal) if self.uni else 0,
             },
-            "engines": {key: {"enabled": True, "version": "1.0.0"} for key in MODULES},
+            "engines": {key: {"enabled": ENGINE_ENABLED.get(key, False), "version": "1.0.0"} for key in MODULES},
             "diagnostics": self.diag,
         }
 
