@@ -25,7 +25,7 @@ def evaluate(info: SymbolInfo, df: pd.DataFrame, f: Features, ctx: Ctx | None = 
     if not all(math.isfinite(value) for value in (f.ema9, f.ema21, f.close, f.vwap, f.pdi, f.mdi, f.body_frac, f.close_pos)):
         return None, "invalid_confirmation_data"
     try:
-        enriched = add_morning_breakout_features(df)
+        enriched = df if {"rvol20", "bias15"}.issubset(df.columns) else add_morning_breakout_features(df)
         row = enriched.iloc[-1]
         rvol20 = float(row["rvol20"])
         bias15 = int(row["bias15"])
