@@ -1,0 +1,430 @@
+"""Five-engine scanner built on the legacy Upstox/Neon/Telegram infrastructure.
+
+The scanner fetches one completed 5m OHLCV snapshot per underlying and evaluates
+A, D, G, Morning V1 and Hybrid independently against that immutable snapshot.
+The old Normal-only state machine is intentionally not imported or used.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time as _time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from typing import Callable, Optional
+
+import pandas as pd
+
+from .common import Ctx, Signal, SymbolInfo
+from .config import (
+    ENGINE as ENGINE_CFG, IST, UPSTOX_STREAM_ENABLED, OPTION_MIN_DAYS,
+    OPTION_PREMIUM_TRACKING,
+)
+from .indicators import add_indicators, compute_features
+from .market_stream import UpstoxMarketStream
+from .options import initial_option_tracking, update_option_tracking
+from .scanner_lease import ScannerLease
+from .signal_engines import ema_cross, donchian, opening_range, morning_v1, hybrid
+from .telegram import format_signal, send
+from .tracker import measure_excursions, measure_target_times, simulate
+from .universe import Universe, build_universe, pick_option
+
+log = logging.getLogger("engine")
+OHLCV = ["open", "high", "low", "close", "volume"]
+MODULES = {
+    "A": ema_cross,
+    "D": donchian,
+    "G": opening_range,
+    "MORNING_V1": morning_v1,
+    "HYBRID": hybrid,
+}
+# These controls affect only their named engine; no engine is a gate for another.
+ENGINE_COOLDOWN_BARS = {"A": 0, "D": 0, "G": 0, "MORNING_V1": 0, "HYBRID": 0}
+ONE_PER_SYMBOL_PER_DAY = {"G", "MORNING_V1"}
+
+
+def floor5(now: datetime) -> datetime:
+    return now.replace(minute=now.minute - now.minute % ENGINE_CFG.candle_min,
+                       second=0, microsecond=0)
+
+
+def latest_eligible_bar(now: datetime) -> datetime:
+    eligible_close = floor5(now - timedelta(seconds=ENGINE_CFG.fetch_delay_sec))
+    return eligible_close - timedelta(minutes=ENGINE_CFG.candle_min)
+
+
+def _cooldown_active(bar_ts, last_signal_ts, bars: int) -> bool:
+    if not last_signal_ts or bars <= 0:
+        return False
+    try:
+        current = pd.Timestamp(bar_ts)
+        previous = pd.Timestamp(last_signal_ts)
+        current = current.tz_localize(IST) if current.tzinfo is None else current.tz_convert(IST)
+        previous = previous.tz_localize(IST) if previous.tzinfo is None else previous.tz_convert(IST)
+        return abs(current - previous) <= pd.Timedelta(minutes=ENGINE_CFG.candle_min * bars)
+    except (TypeError, ValueError, OverflowError):
+        return True
+
+
+@dataclass
+class SymbolState:
+    info: SymbolInfo
+    hist: Optional[pd.DataFrame] = None
+    warm_day: Optional[date] = None
+    warm_retry_at: Optional[datetime] = None
+    disabled: str = ""
+    err: str = ""
+
+
+class Engine:
+    def __init__(self, client, store, notify: Callable = send,
+                 universe_builder: Callable = build_universe):
+        self.client, self.store, self.notify = client, store, notify
+        self.builder = universe_builder
+        self.uni: Optional[Universe] = None
+        self.states: dict[str, SymbolState] = {}
+        self.diag: dict = {}
+        self.closed_days: set = set()
+        self.lock = threading.Lock()
+        self.scanner_lease = ScannerLease(store)
+        self.scanner_lease_standby = False
+        self.started = datetime.now(IST)
+        self.last_error = ""
+        self.last_cycle_started_at = None
+        self.last_cycle_completed_at = None
+        self.last_successful_cycle_at = None
+        self.last_cycle_error = ""
+        self.last_cycle_result = {}
+        self.last_cycle_busy_count = 0
+        self.last_heartbeat = {}
+        self.auth_alerted_at = None
+        self.paused = False
+        self.market_stream = None
+        self._stream_keys: list[str] = []
+        self._stream_keys_dirty = False
+
+    def ensure_universe(self, now: datetime):
+        today = now.strftime("%Y-%m-%d")
+        if self.uni and self.uni.built_on == today and getattr(self.uni, "ready", True):
+            return
+        if now.time() < time(7, 30) and self.uni is not None:
+            return
+        uni = self.builder(now)
+        self.uni = uni
+        self.states = {item.symbol: SymbolState(item) for item in (uni.normal or [])}
+        self._stream_keys = list(dict.fromkeys(item.key for item in (uni.normal or []) if item.key))
+        if not getattr(uni, "ready", True):
+            log.error("validated universe incomplete: %s", getattr(uni, "validation_errors", []))
+        if not getattr(uni, "ready", True) or not UPSTOX_STREAM_ENABLED or not getattr(self.client, "_token", ""):
+            if self.market_stream is not None:
+                self.market_stream.stop()
+                self.market_stream = None
+        else:
+            try:
+                if self.market_stream is None:
+                    self.market_stream = UpstoxMarketStream(self.client)
+                    self.market_stream.start(self._stream_keys)
+                else:
+                    self.market_stream.set_keys(self._stream_keys)
+            except Exception:
+                log.exception("could not start supplementary Upstox V3 feed")
+        try:
+            self.store.expire_old(now.date())
+        except Exception:
+            log.exception("could not expire previous-session signals")
+
+    def _warm(self, state: SymbolState, now: datetime):
+        from_date = now.date() - timedelta(days=14)
+        to_date = now.date() - timedelta(days=1)
+        hist = self.client.historical(state.info.key, from_date, to_date)
+        hist = hist[OHLCV] if hist is not None and len(hist) else pd.DataFrame(columns=OHLCV)
+        if len(hist):
+            sessions = sorted(set(hist.index.date))[-ENGINE_CFG.warm_sessions:]
+            hist = hist[pd.Index(hist.index.date).isin(sessions)]
+            state.hist = hist
+            state.warm_day = now.date()
+            state.warm_retry_at = None
+            state.err = ""
+        else:
+            state.warm_retry_at = now + timedelta(minutes=5)
+            state.err = "historical warm-up returned no bars"
+
+    def _load_one(self, state: SymbolState, now: datetime, expected: datetime):
+        if state.disabled:
+            return None
+        if state.warm_day != now.date() and (
+            state.warm_retry_at is None or now >= state.warm_retry_at
+        ):
+            try:
+                self._warm(state, now)
+            except Exception as exc:
+                state.err = f"{type(exc).__name__}: {str(exc)[:120]}"
+                state.warm_retry_at = now + timedelta(minutes=5)
+                if getattr(self.client, "auth_failed", False):
+                    raise
+        if getattr(self.client, "auth_failed", False):
+            raise RuntimeError("Upstox authentication failed")
+        intraday = self.client.intraday(state.info.key, interval=ENGINE_CFG.candle_min)
+        if intraday is None or intraday.empty:
+            return state.hist if state.hist is not None else pd.DataFrame(columns=OHLCV)
+        intraday = intraday[OHLCV]
+        intraday = intraday[intraday.index <= expected]
+        parts = [part for part in (state.hist, intraday) if part is not None and len(part)]
+        if not parts:
+            return pd.DataFrame(columns=OHLCV)
+        frame = pd.concat(parts)
+        frame = frame[~frame.index.duplicated(keep="last")].sort_index()
+        return frame.tail(ENGINE_CFG.max_bars_kept)
+
+    def _load_many(self, now: datetime, expected: datetime):
+        result = {}
+        states = list(self.states.values())
+        with ThreadPoolExecutor(max_workers=ENGINE_CFG.workers) as pool:
+            futures = {pool.submit(self._load_one, state, now, expected): state for state in states}
+            for future in as_completed(futures):
+                state = futures[future]
+                try:
+                    result[state.info.symbol] = future.result()
+                    state.err = ""
+                except Exception as exc:
+                    state.err = f"{type(exc).__name__}: {str(exc)[:120]}"
+                    result[state.info.symbol] = None
+        return result
+
+    def _option_for(self, sig: Signal, now: datetime):
+        if not self.uni or not sig.info:
+            return None
+        underlying = sig.info.underlying or sig.info.symbol
+        rec = pick_option(self.uni, underlying, sig.entry, sig.side, now, sig.info.is_index)
+        if rec is None:
+            return None
+        return {
+            "tsym": rec.tsym, "lot": rec.lot, "strike": rec.strike,
+            "expiry": rec.expiry.isoformat(), "_key": rec.key, "ltp": None,
+            "selection_status": "ATM_FALLBACK_UNVERIFIED",
+            "atm_reference": "FUTURES_PROXY" if sig.info.is_index else "CASH_SPOT",
+        }
+
+    def _persist_and_notify(self, sig: Signal, now: datetime, diag: dict) -> bool:
+        sig.option = self._option_for(sig, now)
+        if sig.option is None:
+            diag["rejects"]["option_unavailable"] += 1
+            return False
+        details = {
+            "engine_id": sig.module,
+            "engine_version": "1.0.0",
+            "trigger": sig.trigger,
+            "reasons": list(sig.reasons),
+            "indicator_snapshot": dict(getattr(sig, "indicator_snapshot", {}) or {}),
+            "option": {key: value for key, value in sig.option.items() if not key.startswith("_")},
+        }
+        text = format_signal(sig)
+        details["telegram_text"] = text
+        row = {
+            "module": sig.module, "symbol": sig.symbol, "side": sig.side,
+            "bar_ts": sig.bar_ts.to_pydatetime() if hasattr(sig.bar_ts, "to_pydatetime") else sig.bar_ts,
+            "trade_day": now.date(), "entry": sig.entry, "sl": sig.sl,
+            "tp1": sig.tp1, "tp2": sig.tp2, "score": sig.score,
+            "trig": sig.trigger, "details": details,
+            "option_tracking": initial_option_tracking(sig.option),
+        }
+        try:
+            signal_id = self.store.add_signal(row)
+        except Exception:
+            diag["rejects"]["signal_storage_error"] += 1
+            log.exception("signal persistence failed for %s/%s", sig.module, sig.symbol)
+            return False
+        if signal_id is None:
+            diag["rejects"]["duplicate"] += 1
+            return False
+        try:
+            delivered = bool(self.notify(text, signal_id=signal_id))
+            self.store.mark_notification(signal_id, delivered, None if delivered else "Telegram delivery failed")
+        except Exception as exc:
+            self.store.mark_notification(signal_id, False, str(exc))
+            log.exception("Telegram delivery failed for signal id=%s", signal_id)
+        diag["signals"] += 1
+        return True
+
+    def _track_open(self, module: str, symbol: str, frame: pd.DataFrame, now: datetime, diag: dict):
+        try:
+            rows = self.store.open_signals(now.date(), module, symbol)
+        except Exception:
+            log.exception("could not read open signals for %s/%s", module, symbol)
+            return
+        for row in rows:
+            status, rr = simulate(row, frame, time(15, 15))
+            try:
+                mfe, mae, bars, _ = measure_excursions(row, frame, time(15, 15))
+                self.store.update_excursions(row["id"], mfe, mae, bars)
+                tp1_bars, tp2_bars = measure_target_times(row, frame, time(15, 15))
+                self.store.update_target_times(row["id"], tp1_bars, tp2_bars)
+                if status != row["status"]:
+                    self.store.update_outcome(row["id"], status, rr)
+            except Exception:
+                diag["rejects"]["outcome_tracking_error"] += 1
+                log.exception("outcome tracking write failed for signal id=%s", row.get("id"))
+
+    def _deliver_pending(self, diag: dict):
+        try:
+            pending = self.store.pending_notifications(50)
+        except Exception:
+            log.exception("could not read Telegram outbox")
+            return
+        for item in pending:
+            try:
+                ok = bool(self.notify(item["text"], signal_id=item["id"]))
+                self.store.mark_notification(item["id"], ok, None if ok else "Telegram delivery failed")
+                if not ok:
+                    diag["rejects"]["telegram_retry_failed"] += 1
+            except Exception as exc:
+                self.store.mark_notification(item["id"], False, str(exc))
+                diag["rejects"]["telegram_retry_failed"] += 1
+
+    def run_boundary(self, now: datetime, only: Optional[str] = None, force: bool = False) -> dict:
+        if not self.lock.acquire(blocking=False):
+            self.last_cycle_busy_count += 1
+            return {"busy": True}
+        if not self.scanner_lease.acquire():
+            self.scanner_lease_standby = bool(self.scanner_lease.contended)
+            self.last_cycle_busy_count += 1
+            self.lock.release()
+            return {"busy": True, "scanner_lease": "held_by_another_instance"}
+        self.scanner_lease_standby = False
+        self.last_cycle_started_at = datetime.now(IST).isoformat(timespec="seconds")
+        started = _time.monotonic()
+        output = {}
+        try:
+            self.scanner_lease.start_heartbeat()
+            self.ensure_universe(now)
+            if self.uni is None or not getattr(self.uni, "ready", True):
+                return {"universe": {"scope": "universe_incomplete", "signals": 0,
+                                     "errors": list(getattr(self.uni, "validation_errors", [])) if self.uni else []}}
+            expected = latest_eligible_bar(now)
+            fetch_started = _time.monotonic()
+            data = self._load_many(now, expected)
+            fetch_seconds = round(_time.monotonic() - fetch_started, 3)
+            prepared = {}
+            for symbol, frame in data.items():
+                if frame is None or len(frame) < 45:
+                    continue
+                if frame.index[-1] != expected:
+                    continue
+                enriched = add_indicators(frame)
+                features = compute_features(enriched, ENGINE_CFG.candle_min)
+                if features is not None:
+                    prepared[symbol] = (enriched, features)
+            for module_id, strategy in MODULES.items():
+                if only and only not in ("all", module_id):
+                    continue
+                diag = {
+                    "module": module_id, "scope": "full", "at": now.isoformat(),
+                    "symbols": len(self.states), "loaded": len(prepared), "fresh": len(prepared),
+                    "signals": 0, "rejects": {}, "errors": [], "fetch_seconds": fetch_seconds,
+                    "evaluate_seconds": 0.0, "dispatch_seconds": 0.0,
+                }
+                from collections import Counter
+                diag["rejects"] = Counter()
+                self.diag[module_id] = diag
+                if self.paused and not force:
+                    diag["scope"] = "paused"
+                    diag["rejects"]["paused"] += len(prepared)
+                    output[module_id] = diag
+                    continue
+                evaluate_started = _time.monotonic()
+                for symbol, (frame, features) in prepared.items():
+                    state = self.states[symbol]
+                    self._track_open(module_id, symbol, frame, now, diag)
+                    if self.scanner_lease.lost:
+                        diag["rejects"]["scanner_lease_lost"] += 1
+                        break
+                    if module_id in ONE_PER_SYMBOL_PER_DAY and self.store.signaled_today(module_id, symbol, now.date()):
+                        diag["rejects"]["one_per_symbol_per_day"] += 1
+                        continue
+                    cooldown = ENGINE_COOLDOWN_BARS.get(module_id, 0)
+                    if cooldown and _cooldown_active(features.bar_ts, self.store.last_signal_ts(module_id, symbol), cooldown):
+                        diag["rejects"]["cooldown"] += 1
+                        continue
+                    try:
+                        signal, reason = strategy.evaluate(state.info, frame, features, Ctx(ignore_time=force))
+                    except Exception as exc:
+                        diag["rejects"]["evaluation_error"] += 1
+                        diag["errors"].append(f"{symbol}:{type(exc).__name__}:{str(exc)[:100]}")
+                        log.exception("engine %s evaluation failed for %s", module_id, symbol)
+                        continue
+                    if signal is None:
+                        diag["rejects"][reason or "not_qualified"] += 1
+                        continue
+                    self._persist_and_notify(signal, now, diag)
+                diag["evaluate_seconds"] = round(_time.monotonic() - evaluate_started, 3)
+                diag["duration_seconds"] = round(_time.monotonic() - started, 3)
+                output[module_id] = diag
+            self._deliver_pending({"rejects": {}})
+            self.last_cycle_result = {
+                module: {key: value for key, value in diag.items()
+                         if key in ("scope", "symbols", "loaded", "fresh", "signals",
+                                    "duration_seconds", "fetch_seconds", "evaluate_seconds")}
+                for module, diag in output.items() if isinstance(diag, dict)
+            }
+            total_expected = len(self.states)
+            fresh = len(prepared)
+            if total_expected and fresh >= max(1, int(total_expected * 0.90)):
+                self.last_successful_cycle_at = datetime.now(IST).isoformat(timespec="seconds")
+                self.last_cycle_error = ""
+            else:
+                self.last_cycle_error = f"scan_incomplete:fresh={fresh}/{total_expected}"
+            return output
+        except Exception as exc:
+            self.last_cycle_error = f"{type(exc).__name__}: {str(exc)[:240]}"
+            self.last_error = self.last_cycle_error
+            log.exception("five-engine scan failed")
+            raise
+        finally:
+            self.last_cycle_completed_at = datetime.now(IST).isoformat(timespec="seconds")
+            self.scanner_lease.release()
+            self.lock.release()
+
+    def housekeeping(self, now: datetime):
+        self._deliver_pending({"rejects": {}})
+        if now.weekday() < 5 and now.time() >= time(15, 20):
+            try:
+                self.store.expire_old(now.date() + timedelta(days=1))
+            except Exception:
+                log.exception("end-of-day expiry housekeeping failed")
+
+    def heartbeat_text(self, module: str, diag: dict) -> str:
+        return (f"<b>{module} scanner</b> · {diag.get('loaded', 0)}/"
+                f"{diag.get('symbols', 0)} loaded · {diag.get('signals', 0)} signals")
+
+    def eod_text(self, day: date, tag: str) -> str:
+        return f"<b>Five-engine EOD summary</b> · {day.isoformat()} · {tag}"
+
+    def status(self) -> dict:
+        return {
+            "started_at": self.started.isoformat(timespec="seconds"),
+            "last_cycle_started_at": self.last_cycle_started_at,
+            "last_cycle_completed_at": self.last_cycle_completed_at,
+            "last_successful_cycle_at": self.last_successful_cycle_at,
+            "last_cycle_error": self.last_cycle_error,
+            "last_cycle_result": self.last_cycle_result,
+            "scanner_lease_standby": self.scanner_lease_standby,
+            "scanner_lease_lost": self.scanner_lease.lost,
+            "universe": {
+                "ready": bool(self.uni and getattr(self.uni, "ready", False)),
+                "configured": len(getattr(self.uni, "configured_symbols", []) or []) if self.uni else 0,
+                "validated": len(self.uni.normal) if self.uni else 0,
+            },
+            "engines": {key: {"enabled": True, "version": "1.0.0"} for key in MODULES},
+            "diagnostics": self.diag,
+        }
+
+    def diag_json(self) -> dict:
+        return {
+            "last_cycle_result": self.last_cycle_result,
+            "last_cycle_error": self.last_cycle_error,
+            "scanner_lease_standby": self.scanner_lease_standby,
+            "scanner_lease_lost": self.scanner_lease.lost,
+            "engines": self.diag,
+            "upstox": self.client.diagnostics() if hasattr(self.client, "diagnostics") else {},
+        }
