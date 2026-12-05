@@ -1,0 +1,65 @@
+from datetime import timedelta
+
+import pandas as pd
+
+from app.common import Ctx, SymbolInfo
+from app.indicators import Features
+from app.signal_engines.ema_cross import evaluate
+
+
+def make_case(side=1, age=0):
+    idx = pd.date_range("2026-11-03 10:00", periods=8, freq="5min", tz="Asia/Kolkata")
+    ema9 = [99.0] * 8
+    ema21 = [100.0] * 8
+    cross_at = len(idx) - 1 - age
+    for i in range(cross_at, len(idx)):
+        ema9[i], ema21[i] = 101.0, 100.0
+    if side < 0:
+        for i in range(8):
+            ema9[i], ema21[i] = 101.0, 100.0
+        for i in range(cross_at, len(idx)):
+            ema9[i], ema21[i] = 99.0, 100.0
+    df = pd.DataFrame({"ema9": ema9, "ema21": ema21}, index=idx)
+    ts = idx[-1]
+    f = Features(
+        bar_ts=ts, bar_end=ts + timedelta(minutes=5),
+        open=100.0, high=102.0, low=99.0, close=101.0 if side > 0 else 99.0,
+        volume=1000.0, ema9=ema9[-1], ema21=ema21[-1], ema21_slope=0.2 * side,
+        vwap=100.0, rsi=60.0 if side > 0 else 40.0, rsi_prev=50.0,
+        adx=25.0, adx_prev2=22.0, adx_max10=28.0,
+        pdi=30.0 if side > 0 else 10.0, mdi=10.0 if side > 0 else 30.0,
+        atr=1.0, atr_pct=0.99, rvol=1.6, crosses20=1, cross_age=age,
+        body_frac=0.6, close_pos=0.8 if side > 0 else 0.2, range_atr=3.0,
+    )
+    return df, f, SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05)
+
+
+def test_a_accepts_fresh_bullish_cross():
+    df, f, info = make_case(1, 0)
+    signal, reason = evaluate(info, df, f, Ctx())
+    assert reason is None
+    assert signal.module == "A"
+    assert signal.side == "LONG"
+    assert signal.sl < signal.entry < signal.tp1 < signal.tp2
+
+
+def test_a_accepts_cross_two_bars_old():
+    df, f, info = make_case(1, 2)
+    signal, reason = evaluate(info, df, f, Ctx())
+    assert reason is None
+    assert signal is not None
+
+
+def test_a_rejects_cross_older_than_three_completed_bars():
+    df, f, info = make_case(1, 3)
+    signal, reason = evaluate(info, df, f, Ctx())
+    assert signal is None
+    assert reason == "fresh_cross_missing"
+
+
+def test_a_rejects_wrong_rsi_and_di():
+    df, f, info = make_case(1, 0)
+    f.rsi = 70.0
+    signal, reason = evaluate(info, df, f, Ctx())
+    assert signal is None
+    assert reason == "rsi_direction"
