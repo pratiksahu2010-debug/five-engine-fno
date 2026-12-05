@@ -14,16 +14,18 @@ EXPECTED_OR_MINUTES = (9 * 60 + 15, 9 * 60 + 20, 9 * 60 + 25)
 
 
 def evaluate(info: SymbolInfo, df: pd.DataFrame, f: Features, ctx: Ctx | None = None):
-    if not isinstance(df.index, pd.DatetimeIndex) or len(df) < 4:
+    if not isinstance(df.index, pd.DatetimeIndex) or len(df) < 3:
         return None, "insufficient_history"
     day = f.bar_ts.date()
     session = df.loc[[stamp.date() == day for stamp in df.index]]
-    if len(session) < 4:
+    if len(session) < 3:
         return None, "opening_range_not_ready"
     first_three = session.iloc[:3]
     observed = tuple(stamp.hour * 60 + stamp.minute for stamp in first_three.index)
     if observed != EXPECTED_OR_MINUTES:
         return None, "opening_range_incomplete"
+    if len(session) < 4:
+        return None, "opening_range_not_ready"
     if f.bar_ts.hour * 60 + f.bar_ts.minute < 9 * 60 + 30:
         return None, "inside_opening_range"
     or_high = float(pd.to_numeric(first_three["high"], errors="coerce").max())
