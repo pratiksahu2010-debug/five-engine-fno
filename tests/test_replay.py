@@ -157,3 +157,27 @@ def test_morning_native_replay_uses_2_5_atr_stop_without_fixed_target(monkeypatc
     assert trade["target"] is None
     assert trade["exit_reason"] == "SL"
     assert trade["gross_r"] == -1.0
+
+
+def test_morning_native_replay_holds_until_session_close_without_stop(monkeypatch):
+    strategy = OneShotStrategy()
+    patch_replay(monkeypatch, strategy)
+    monkeypatch.setitem(replay.REPLAY_ENGINES, "MORNING_V1", strategy)
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "G", tick=0.05)
+    index = pd.date_range(
+        "2026-12-01 09:15", periods=75, freq="5min", tz="Asia/Kolkata"
+    )
+    frame = pd.DataFrame({
+        "open": [100.0] * 75, "high": [101.0] * 75,
+        "low": [99.0] * 75, "close": [100.0] * 75,
+        "volume": [1000.0] * 75,
+    }, index=index)
+
+    trades = replay.replay_symbol(
+        info, frame, engine_ids=["MORNING_V1"],
+        config=replay.ReplayConfig(morning_native=True),
+    )
+
+    assert len(trades) == 1
+    assert trades[0]["exit_reason"] == "EOD"
+    assert trades[0]["bars_held"] == 30
