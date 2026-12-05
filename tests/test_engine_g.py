@@ -8,12 +8,10 @@ from app.signal_engines.opening_range import evaluate
 
 
 def case(breakout=True, previous_already_outside=False):
-    idx = pd.date_range("2026-11-03 09:15", periods=4, freq="5min", tz="Asia/Kolkata")
-    highs = [101.0, 102.0, 101.5, 104.0 if breakout else 102.0]
-    lows = [99.0, 99.5, 98.5, 102.0 if breakout else 99.0]
-    closes = [100.0, 101.0, 100.0, 103.0 if breakout else 101.0]
-    if previous_already_outside:
-        highs[-2], lows[-2], closes[-2] = 104.0, 102.5, 103.0
+    idx = pd.date_range("2026-11-03 09:15", periods=5, freq="5min", tz="Asia/Kolkata")
+    highs = [101.0, 102.0, 101.5, 103.5 if previous_already_outside else 101.0, 104.0 if breakout else 102.0]
+    lows = [99.0, 99.5, 98.5, 102.5 if previous_already_outside else 99.0, 102.0 if breakout else 99.0]
+    closes = [100.0, 101.0, 100.0, 103.0 if previous_already_outside else 100.0, 103.0 if breakout else 101.0]
     df = pd.DataFrame({"open": closes, "high": highs, "low": lows, "close": closes}, index=idx)
     ts = idx[-1]
     f = Features(ts, ts + timedelta(minutes=5), closes[-1], highs[-1], lows[-1], closes[-1],
