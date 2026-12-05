@@ -30,7 +30,10 @@ def evaluate(info: SymbolInfo, df: pd.DataFrame, f: Features, ctx: Ctx | None = 
     or_low = float(pd.to_numeric(first_three["low"], errors="coerce").min())
     if not all(math.isfinite(x) for x in (or_high, or_low)) or or_high <= or_low:
         return None, "invalid_opening_range"
+    previous_close = float(session["close"].iloc[-2])
     if f.close > or_high:
+        if previous_close > or_high:
+            return None, "breakout_not_fresh"
         side = 1
         if not (f.ema9 > f.ema21 and f.close > f.vwap):
             return None, "trend_alignment"
@@ -41,6 +44,8 @@ def evaluate(info: SymbolInfo, df: pd.DataFrame, f: Features, ctx: Ctx | None = 
         if f.pdi <= f.mdi:
             return None, "di_direction"
     elif f.close < or_low:
+        if previous_close < or_low:
+            return None, "breakout_not_fresh"
         side = -1
         if not (f.ema9 < f.ema21 and f.close < f.vwap):
             return None, "trend_alignment"
