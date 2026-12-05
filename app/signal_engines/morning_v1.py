@@ -22,6 +22,8 @@ def evaluate(info: SymbolInfo, df: pd.DataFrame, f: Features, ctx: Ctx | None = 
         return None, "time_window"
     if not math.isfinite(f.atr) or f.atr <= 0 or f.volume <= 0:
         return None, "invalid_atr_or_volume"
+    if not all(math.isfinite(value) for value in (f.ema9, f.ema21, f.close, f.vwap, f.pdi, f.mdi, f.body_frac, f.close_pos)):
+        return None, "invalid_confirmation_data"
     try:
         enriched = add_morning_breakout_features(df)
         row = enriched.iloc[-1]
