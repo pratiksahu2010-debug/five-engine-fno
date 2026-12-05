@@ -314,8 +314,7 @@ class Engine:
             rows = self.store.open_signals(now.date(), module, symbol)
         except Exception:
             log.exception("could not read open signals for %s/%s", module, symbol)
-            return
-        self._track_option_quotes(rows, diag)
+            return []
         for row in rows:
             status, rr = simulate(row, frame, time(15, 15))
             try:
@@ -328,6 +327,7 @@ class Engine:
             except Exception:
                 diag["rejects"]["outcome_tracking_error"] += 1
                 log.exception("outcome tracking write failed for signal id=%s", row.get("id"))
+        return rows
 
     def _track_option_quotes(self, rows: list[dict], diag: dict):
         """Update option-premium MFE/MAE from fresh quotes; never gate signals."""
@@ -460,9 +460,10 @@ class Engine:
                     output[module_id] = diag
                     continue
                 evaluate_started = _time.monotonic()
+                module_open_rows = []
                 for symbol, (frame, features) in prepared.items():
                     state = self.states[symbol]
-                    self._track_open(module_id, symbol, frame, now, diag)
+                    module_open_rows.extend(self._track_open(module_id, symbol, frame, now, diag) or [])
                     if self.scanner_lease.lost:
                         diag["rejects"]["scanner_lease_lost"] += 1
                         break
@@ -487,6 +488,7 @@ class Engine:
                         diag["rejects"][reason or "not_qualified"] += 1
                         continue
                     self._persist_and_notify(signal, now, diag)
+                self._track_option_quotes(module_open_rows, diag)
                 diag["evaluate_seconds"] = round(_time.monotonic() - evaluate_started, 3)
                 diag["duration_seconds"] = round(_time.monotonic() - started, 3)
                 output[module_id] = diag
