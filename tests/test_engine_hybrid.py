@@ -18,7 +18,7 @@ def case(side=1):
     else:
         ema9[-1] = 99.98
         ema21[-1] = 100.0
-        close, vwap, rsi, pdi, mdi, rvol = 99.9, 100.0, 42.0, 10.0, 30.0, 0.5
+        close, vwap, rsi, pdi, mdi, rvol = 99.5, 100.0, 42.0, 10.0, 30.0, 0.5
     # Create a fresh cross on the current bar.
     df = pd.DataFrame({"ema9": ema9, "ema21": ema21}, index=idx)
     ts = idx[-1]
