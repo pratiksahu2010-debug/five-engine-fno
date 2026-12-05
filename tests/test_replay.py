@@ -141,6 +141,7 @@ def test_replay_mirrors_g_and_morning_one_signal_per_symbol_per_day(monkeypatch)
 def test_morning_native_replay_uses_2_5_atr_stop_without_fixed_target(monkeypatch):
     strategy = OneShotStrategy()
     patch_replay(monkeypatch, strategy)
+    monkeypatch.setitem(replay.REPLAY_ENGINES, "MORNING_V1", strategy)
     info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "G", tick=0.05)
     frame = fixture_frame()
     frame.iloc[45, frame.columns.get_loc("low")] = 97.0
