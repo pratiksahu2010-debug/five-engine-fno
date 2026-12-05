@@ -43,3 +43,10 @@ def test_g_rejects_a_late_bar_after_the_range_was_already_broken():
     df, f, info = case(True, previous_already_outside=True)
     sig, reason = evaluate(info, df, f, Ctx())
     assert sig is None and reason == "breakout_not_fresh"
+
+
+def test_g_fails_closed_when_directional_indicators_are_missing():
+    df, f, info = case(True)
+    f.pdi = float("nan")
+    sig, reason = evaluate(info, df, f, Ctx())
+    assert sig is None and reason == "invalid_confirmation_data"
