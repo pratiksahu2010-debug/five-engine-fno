@@ -101,9 +101,11 @@ def add_morning_breakout_features(frame: pd.DataFrame) -> pd.DataFrame:
     if missing:
         raise ValueError(f"OHLCV frame missing columns: {sorted(missing)}")
     # The live scanner already computes the shared indicator columns once
-    # per symbol/bar. Reuse them instead of recalculating EMA/ADX/ATR/VWAP for
-    # Morning V1; offline replay still receives raw OHLCV and builds them here.
+    # per symbol/bar. Reuse the same frame without copying when replay has also
+    # precomputed Morning V1's RVOL and completed-15m context columns.
     indicator_columns = {"ema9", "ema21", "vwap", "rsi", "adx", "pdi", "mdi", "atr"}
+    if indicator_columns.issubset(frame.columns) and {"rvol20", "bias15"}.issubset(frame.columns):
+        return frame
     out = frame.copy() if indicator_columns.issubset(frame.columns) else add_indicators(frame)
     if "rvol20" not in out:
         volume = pd.to_numeric(out["volume"], errors="coerce")
