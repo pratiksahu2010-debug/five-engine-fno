@@ -52,7 +52,7 @@ The source code's current production signal path is Normal-only. Reuse its infra
 | `app/training.py`, `app/entry_training.py` | Existing bounded offline research and entry-quality analysis, retained separately from signal generation |
 | `render.yaml`, `requirements.txt`, `.env.example`, `.github/workflows/` | Reuse the existing runtime/dependency/deployment/test conventions; review names and required settings for this repository |
 
-This map is the intended port plan. A source file is not considered copied or operational until it exists in this repository and passes its tests.
+The shared runtime modules listed above have now been copied into this repository. The new `app/engine.py` is a five-engine scanner orchestrator rather than a copy of the old Normal-only evaluation loop. The five strategy modules live in `app/signal_engines/`. Copying code does not establish production readiness: integration tests, historical replay, and out-of-sample validation remain mandatory.
 
 ## 4. Target changes: signal engines only
 
@@ -175,3 +175,25 @@ Common comparison baseline: next 5-minute bar open entry, 1.2 ATR stop, 1.5R tar
 - No incomplete-candle evaluation, look-ahead, or stale signal dispatch.
 - No shared mutable state or cross-engine gating.
 - Keep secrets out of Git and logs.
+
+
+## 9. Implementation status (2026-12-05)
+
+### Ported from the legacy repository
+
+The following source modules now exist in this repository: `app/config.py`, `app/common.py`, `app/indicators.py`, `app/upstox.py`, `app/market_stream.py`, `app/MarketDataFeedV3_pb2.py`, `app/db.py`, `app/universe.py`, `app/symbols.py`, `app/options.py`, `app/scanner_lease.py`, `app/telegram.py`, `app/telegram_polling.py`, `app/tracker.py`, `app/training.py`, `app/entry_training.py`, `app/scheduler.py`, and `app/web.py`. The original Morning V1 research implementation and specification are retained as a research reference.
+
+### New five-engine runtime
+
+- `app/engine.py` fetches one completed 5m dataset per underlying, computes the shared indicator snapshot once, then evaluates each enabled engine independently.
+- Each engine uses its own stable ID, version, rejection reasons, and per-engine DB deduplication.
+- G and Morning V1 enforce one signal per symbol per session. The common runtime enforces the 09:20–15:00 IST entry window and completed-candle freshness.
+- Option resolution checks nearby contracts and quote liquidity when quotes are available. If no quote-verified candidate exists, the nearest-ATM contract is explicitly labelled `ATM_FALLBACK_UNVERIFIED`; when strict liquidity checks are enabled, unverified fallback is suppressed.
+- Five independent environment switches are provided: `ENABLE_ENGINE_A`, `ENABLE_ENGINE_D`, `ENABLE_ENGINE_G`, `ENABLE_MORNING_V1`, and `ENABLE_HYBRID`.
+- The old `mod_normal.py` signal module is deliberately not copied or imported by the new scanner. Legacy Normal settings remain only as compatibility definitions in the copied config module and do not gate the new engines.
+
+### Test status and next gates
+
+Focused unit tests exist for A, D, G, Morning V1, and Hybrid. GitHub Actions compiles the application and runs pytest. Resolve any CI failures before considering the runtime integrated. After unit/contract tests pass, run chronological replay with the recorded 3-month 5m dataset, preserve a final untouched holdout, compare each engine separately and in combination, and inspect option-premium data separately from underlying-price R results.
+
+No Render deployment, restart, credential change, or Neon/Render environment mutation is authorized by these code changes.
