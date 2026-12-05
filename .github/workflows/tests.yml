@@ -25,3 +25,12 @@ jobs:
         env:
           PYTHONPATH: .
         run: pytest -q
+
+      - name: Package application source for offline research replay
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: five-engine-source
+          path: |
+            app/
+            requirements.txt
