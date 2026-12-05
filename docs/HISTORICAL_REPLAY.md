@@ -14,6 +14,7 @@ The replay uses completed 5-minute underlying candles, evaluates a signal at the
 - Adverse gaps through the stop are filled at the worse opening price
 - A favorable gap through target is filled at the target, not at the better open
 - G and Morning V1 mirror the live one-signal-per-symbol-per-session cap
+- Morning V1's separate native experiment can be run with a 2.5 ATR stop and no fixed target
 
 The report retains overlapping engine signals. It is not a portfolio simulation and does not account for correlated positions, lot sizing, brokerage, slippage, option spreads, or option premium movement.
 
@@ -58,7 +59,7 @@ python scripts/replay_csv.py \
 
 The command prints per-engine trade count, win rate, expectancy R, profit factor, maximum drawdown R and net R. It also writes individual trade rows to the requested CSV.
 
-To replay one engine, set for example `--engines A`. To replay a group, use `--engines A,D,G`.
+To replay one engine, set for example `--engines A`. To replay a group, use `--engines A,D,G`. For Morning V1's separate native-stop experiment, run `--engines MORNING_V1 --morning-native`; this uses a 2.5 ATR stop and exits at the stop or session close, with no fixed profit target. Compare it separately with the common 1.2 ATR / 1.5R baseline.
 
 ## Validation sequence
 
