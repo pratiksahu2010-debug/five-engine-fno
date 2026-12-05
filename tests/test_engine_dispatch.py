@@ -1,0 +1,76 @@
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+
+import pandas as pd
+
+import app.engine as engine_module
+from app.common import SymbolInfo
+
+
+class FakeStore:
+    def open_signals(self, day, module=None, symbol=None):
+        return []
+
+    def symbols_today(self, module, day):
+        return set()
+
+
+class FakeLease:
+    lost = False
+    contended = False
+
+    def acquire(self):
+        return True
+
+    def start_heartbeat(self):
+        return None
+
+    def release(self):
+        return None
+
+
+def test_engine_dispatches_each_enabled_strategy_independently(monkeypatch):
+    engine = engine_module.Engine(
+        client=SimpleNamespace(),
+        store=FakeStore(),
+        notify=lambda *args, **kwargs: True,
+    )
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "FNO", tick=0.05)
+    engine.states = {"RELIANCE": engine_module.SymbolState(info)}
+    engine.uni = SimpleNamespace(ready=True)
+    engine.scanner_lease = FakeLease()
+
+    now = datetime.fromisoformat("2026-12-01T10:36:06+05:30")
+    expected = engine_module.latest_eligible_bar(now)
+    index = pd.date_range(end=expected, periods=45, freq="5min")
+    frame = pd.DataFrame(
+        {"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 1000.0},
+        index=index,
+    )
+    features = SimpleNamespace(bar_ts=expected, bar_end=expected + timedelta(minutes=5))
+    monkeypatch.setattr(engine, "ensure_universe", lambda _now: None)
+    monkeypatch.setattr(engine, "_load_many", lambda _now, _expected: {"RELIANCE": frame})
+    monkeypatch.setattr(engine_module, "add_indicators", lambda value: value)
+    monkeypatch.setattr(engine_module, "compute_features", lambda _frame, _minimum: features)
+    monkeypatch.setattr(engine, "_track_open", lambda *args: [])
+    monkeypatch.setattr(engine, "_track_option_quotes", lambda *args: None)
+    monkeypatch.setattr(engine, "_deliver_pending", lambda *args: None)
+    monkeypatch.setattr(engine_module.config, "ENTRY_TRAINING_ENABLED", False)
+
+    called = []
+    for module_id, strategy in engine_module.MODULES.items():
+        monkeypatch.setitem(engine_module.ENGINE_ENABLED, module_id, module_id != "A")
+
+        def evaluate(_info, _frame, _features, _ctx, selected=module_id):
+            called.append(selected)
+            return None, "fixture_reject"
+
+        monkeypatch.setattr(strategy, "evaluate", evaluate)
+
+    result = engine.run_boundary(now)
+
+    assert set(called) == {"D", "G", "MORNING_V1", "HYBRID"}
+    assert result["A"]["scope"] == "disabled"
+    for module_id in ("D", "G", "MORNING_V1", "HYBRID"):
+        assert result[module_id]["rejects"]["fixture_reject"] == 1
+    assert engine.last_cycle_error == ""
