@@ -1,8 +1,8 @@
-"""Research-only Morning Trend Breakout entry-quality strategy.
+"""Causal Morning V1 features and offline replay helpers.
 
-This module is deliberately NOT registered with the live scanner. It operates on
-completed 5-minute underlying candles and is intended for offline replay/paper
-validation. It never selects or trades an option contract.
+The shared feature builder is used by the live Morning V1 signal engine and by
+offline replay. Both operate on completed 5-minute underlying candles. Replay
+never selects or trades an option contract; this module contains no order code.
 """
 from __future__ import annotations
 
