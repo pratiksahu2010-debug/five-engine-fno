@@ -1,4 +1,4 @@
-"""FastAPI application for the Normal NSE F&O signal bot.
+"""FastAPI application for the Five Engine NSE F&O signal bot.
 
 Exactly one Gunicorn/Uvicorn worker is required because the scanner is in-process.
 The five independent signal engines are dispatched by app.engine; this module hosts the application.
@@ -310,7 +310,7 @@ async def lifespan(_app: FastAPI):
             log.exception("database pool shutdown failed")
 
 
-app = FastAPI(title="Normal NSE F&O Signal Bot", version="2.0.0", lifespan=lifespan)
+app = FastAPI(title="Five Engine NSE F&O Signal Bot", version="1.0.0", lifespan=lifespan)
 
 
 @app.get("/")
