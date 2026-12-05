@@ -537,11 +537,28 @@ class Engine:
                 f"{diag.get('symbols', 0)} loaded · {diag.get('signals', 0)} signals")
 
     def eod_text(self, day: date, tag: str) -> str:
-        return f"<b>Five-engine EOD summary</b> · {day.isoformat()} · {tag}"
+        rows = [row for row in self.store.stats(day) if row.get("module") in MODULES]
+        if not rows:
+            return f"📊 <b>EOD {tag.upper()}: no five-engine signals today</b>"
+        order = {module: index for index, module in enumerate(MODULES)}
+        rows.sort(key=lambda row: order.get(row.get("module"), 999))
+        lines = [f"📊 <b>Five-engine EOD {tag.upper()} · {day:%d %b}</b>"]
+        for row in rows:
+            closed = int(row.get("closed") or 0)
+            wins = int(row.get("wins") or 0)
+            win_rate = f"{100 * wins / closed:.0f}%" if closed else "n/a"
+            lines.append(
+                f"<b>{row['module']}: {row.get('n', 0)} signals · closed {closed} · "
+                f"win {win_rate} · net {float(row.get('sum_r') or 0):+.1f}R</b>"
+            )
+        return "\n".join(lines)
 
     def status(self) -> dict:
         return {
             "started_at": self.started.isoformat(timespec="seconds"),
+            "store": getattr(self.store, "kind", "unknown"),
+            "auth_failed": bool(getattr(self.client, "auth_failed", False)),
+            "api_budget": self.client.budget.usage() if hasattr(self.client, "budget") else {},
             "last_cycle_started_at": self.last_cycle_started_at,
             "last_cycle_completed_at": self.last_cycle_completed_at,
             "last_successful_cycle_at": self.last_successful_cycle_at,
