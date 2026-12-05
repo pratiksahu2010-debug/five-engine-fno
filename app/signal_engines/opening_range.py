@@ -17,7 +17,9 @@ def evaluate(info: SymbolInfo, df: pd.DataFrame, f: Features, ctx: Ctx | None = 
     if not isinstance(df.index, pd.DatetimeIndex) or len(df) < 3:
         return None, "insufficient_history"
     day = f.bar_ts.date()
-    session = df.loc[[stamp.date() == day for stamp in df.index]]
+    day_start = f.bar_ts.normalize() + pd.Timedelta(hours=9, minutes=15)
+    session_start = int(df.index.searchsorted(day_start))
+    session = df.iloc[session_start:]
     if len(session) < 3:
         return None, "opening_range_not_ready"
     first_three = session.iloc[:3]
