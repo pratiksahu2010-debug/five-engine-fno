@@ -458,7 +458,6 @@ class Engine:
                     "signals": 0, "rejects": {}, "errors": [], "fetch_seconds": fetch_seconds,
                     "evaluate_seconds": 0.0, "dispatch_seconds": 0.0,
                 }
-                from collections import Counter
                 diag["rejects"] = Counter()
                 self.diag[module_id] = diag
                 if not ENGINE_ENABLED.get(module_id, False):
@@ -514,7 +513,7 @@ class Engine:
                 except Exception:
                     # Research observation is best-effort and never blocks live signal dispatch.
                     log.exception("entry-training observation failed; live engine cycle remains valid")
-            self._deliver_pending({"rejects": __import__("collections").Counter()})
+            self._deliver_pending({"rejects": Counter()})
             self.last_cycle_result = {
                 module: {key: value for key, value in diag.items()
                          if key in ("scope", "symbols", "loaded", "fresh", "signals",
