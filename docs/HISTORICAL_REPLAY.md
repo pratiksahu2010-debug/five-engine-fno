@@ -1,0 +1,71 @@
+# Historical replay guide
+
+## Purpose and safety
+
+The `app/replay.py` module replays the same A, D, G, Morning V1 and Hybrid evaluator functions used by the live scanner. It is research-only: it does not call Upstox, Neon, Telegram, or any order API.
+
+The replay uses completed 5-minute underlying candles, evaluates a signal at the candle close, and enters at the next 5-minute candle open. It uses a common comparison baseline:
+
+- Stop: 1.2 × signal-bar ATR
+- Target: 1.5R
+- Maximum holding period: 12 completed bars
+- No overnight positions
+- Stop wins when stop and target are both touched in one candle
+- Adverse gaps through the stop are filled at the worse opening price
+- A favorable gap through target is filled at the target, not at the better open
+- G and Morning V1 mirror the live one-signal-per-symbol-per-session cap
+
+The report retains overlapping engine signals. It is not a portfolio simulation and does not account for correlated positions, lot sizing, brokerage, slippage, option spreads, or option premium movement.
+
+**Important:** Results are gross underlying-price R. They are not the user's 6–7% option-premium target or option-premium P&L. That requires historical candles for the exact selected option contracts and realistic option fills/costs.
+
+## CSV format
+
+Provide one symbol per CSV, with these columns:
+
+| Column | Requirement |
+|---|---|
+| timestamp | Candle start time; timezone-aware, preferably ISO 8601 with `+05:30` |
+| open | Numeric |
+| high | Numeric |
+| low | Numeric |
+| close | Numeric |
+| volume | Numeric |
+
+Use only completed 5-minute bars, ascending, with no duplicate timestamps. The replay rejects naive timestamps, malformed OHLC, negative volume, and non-finite values.
+
+Example:
+
+```csv
+timestamp,open,high,low,close,volume
+2026-12-01T09:15:00+05:30,100,101,99.5,100.5,120000
+2026-12-01T09:20:00+05:30,100.5,101.5,100,101,98000
+```
+
+## Run locally
+
+Install the repository dependencies and run:
+
+```bash
+python scripts/replay_csv.py \
+  --csv data/reliance_5m.csv \
+  --symbol RELIANCE \
+  --instrument-key "NSE_EQ|INE002A01018" \
+  --tick 0.05 \
+  --engines A,D,G,MORNING_V1,HYBRID \
+  --trades-out reliance_trades.csv
+```
+
+The command prints per-engine trade count, win rate, expectancy R, profit factor, maximum drawdown R and net R. It also writes individual trade rows to the requested CSV.
+
+To replay one engine, set for example `--engines A`. To replay a group, use `--engines A,D,G`.
+
+## Validation sequence
+
+1. Run the same historical window for all five engines.
+2. Split chronologically into development, validation and untouched final-test periods.
+3. Tune only on development data; choose settings on validation data; report final-test metrics once.
+4. Review sample size, expectancy, profit factor, drawdown, symbol/session concentration and overlapping signals—not win rate alone.
+5. Do not enable any live engine until the holdout result and option-premium validation are reviewed and explicitly accepted.
+
+No historical dataset is bundled in this repository yet. Supply the completed 5-minute CSVs before interpreting any performance result.
