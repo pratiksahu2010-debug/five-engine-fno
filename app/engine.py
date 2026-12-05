@@ -113,6 +113,7 @@ class Engine:
         self.market_stream = None
         self._stream_keys: list[str] = []
         self._stream_keys_dirty = False
+        self._last_outbox_poll_at = None
 
     def ensure_universe(self, now: datetime):
         today = now.strftime("%Y-%m-%d")
@@ -320,12 +321,14 @@ class Engine:
         diag["signals"] += 1
         return True
 
-    def _track_open(self, module: str, symbol: str, frame: pd.DataFrame, now: datetime, diag: dict):
-        try:
-            rows = self.store.open_signals(now.date(), module, symbol)
-        except Exception:
-            log.exception("could not read open signals for %s/%s", module, symbol)
-            return []
+    def _track_open(self, module: str, symbol: str, frame: pd.DataFrame, now: datetime,
+                    diag: dict, rows: Optional[list] = None):
+        if rows is None:
+            try:
+                rows = self.store.open_signals(now.date(), module, symbol)
+            except Exception:
+                log.exception("could not read open signals for %s/%s", module, symbol)
+                return []
         for row in rows:
             status, rr = simulate(row, frame, time(15, 15))
             try:
@@ -469,15 +472,33 @@ class Engine:
                     diag["rejects"]["paused"] += len(prepared)
                     output[module_id] = diag
                     continue
+                try:
+                    open_rows = self.store.open_signals(now.date(), module_id)
+                except Exception:
+                    log.exception("could not batch-load open signals for engine %s", module_id)
+                    open_rows = []
+                open_by_symbol = {}
+                for open_row in open_rows:
+                    open_by_symbol.setdefault(open_row.get("symbol", ""), []).append(open_row)
+                try:
+                    signaled_symbols = (
+                        self.store.symbols_today(module_id, now.date())
+                        if module_id in ONE_PER_SYMBOL_PER_DAY else set()
+                    )
+                except Exception:
+                    log.exception("could not batch-load daily signal symbols for engine %s", module_id)
+                    signaled_symbols = set()
                 evaluate_started = _time.monotonic()
                 module_open_rows = []
                 for symbol, (frame, features) in prepared.items():
                     state = self.states[symbol]
-                    module_open_rows.extend(self._track_open(module_id, symbol, frame, now, diag) or [])
+                    module_open_rows.extend(self._track_open(
+                        module_id, symbol, frame, now, diag, open_by_symbol.get(symbol, [])
+                    ) or [])
                     if self.scanner_lease.lost:
                         diag["rejects"]["scanner_lease_lost"] += 1
                         break
-                    if module_id in ONE_PER_SYMBOL_PER_DAY and self.store.signaled_today(module_id, symbol, now.date()):
+                    if module_id in ONE_PER_SYMBOL_PER_DAY and symbol in signaled_symbols:
                         diag["rejects"]["one_per_symbol_per_day"] += 1
                         continue
                     cooldown = ENGINE_COOLDOWN_BARS.get(module_id, 0)
@@ -539,7 +560,11 @@ class Engine:
             self.lock.release()
 
     def housekeeping(self, now: datetime):
-        # Keep same-day open signals available for the final completed-bar tracker.
+        # Poll the durable outbox at a bounded cadence; scheduler wakes every 2 seconds.
+        if self._last_outbox_poll_at is not None:
+            if now - self._last_outbox_poll_at < timedelta(seconds=10):
+                return
+        self._last_outbox_poll_at = now
         self._deliver_pending({"rejects": Counter()})
 
     def heartbeat_text(self, module: str, diag: dict) -> str:
