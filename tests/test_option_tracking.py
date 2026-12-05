@@ -33,7 +33,7 @@ def test_premium_excursion_uses_executable_bid_and_tracks_net_after_cost():
         quote(timestamp="2026-12-01T04:00:05+00:00", bid=11.0, ask=11.2, ltp=11.1),
         20,
     )
-    assert updated["mfe_points"] == 0.8
+    assert round(updated["mfe_points"], 6) == 0.8
     assert updated["mark_source"] == "BID"
     assert round(updated["estimated_net_mfe_pct"], 4) == round((0.8 / 10.2 * 100) - 0.2, 4)
 
