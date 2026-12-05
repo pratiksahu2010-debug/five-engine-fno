@@ -62,6 +62,21 @@ All results below are **gross underlying-price R**. They are not option-premium 
 | Morning V1 native 2.5 ATR | 18 | 50.00% | 0.0791 | 1.1848 | 1.42 |
 | Hybrid | 330 | 56.06% | 0.2862 | 1.7736 | 94.46 |
 
+## Validation expectancy uncertainty
+
+A 10,000-resample, 3-consecutive-session block bootstrap was applied to the 18 validation sessions. It resamples whole session blocks rather than treating every trade as independent. This still does not model cross-symbol portfolio correlation or costs.
+
+| Engine | Expectancy (R/trade) | 95% block-bootstrap interval |
+|---|---:|---:|
+| A | 0.0585 | -0.0104 to 0.1255 |
+| D | 0.0295 | -0.0364 to 0.0901 |
+| G | 0.0152 | -0.0786 to 0.1156 |
+| Morning V1 | 0.0385 | -0.4434 to 0.4572 |
+| Morning V1 native | 0.0791 | -0.4677 to 0.5557 |
+| Hybrid | 0.2862 | 0.1016 to 0.4920 |
+
+Only Hybrid's interval stays above zero in this short validation sample. This supports prioritizing Hybrid for a longer independent test, but does not establish a stable edge: the validation window is only 18 sessions and Hybrid is heavily skewed to SHORT signals.
+
 ## Validation by direction
 
 | Engine | Side | Trades | Win rate | Expectancy (R/trade) | Profit factor |
