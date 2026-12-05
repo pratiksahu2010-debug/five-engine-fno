@@ -31,7 +31,8 @@ Implementation lives in `app/signal_engines/`; focused engine tests live in `tes
 
 - The focused tests cover fresh-cross timing, Donchian freshness, opening-range completion, Morning V1 breakout conditions, and Hybrid tier behavior.
 - A GitHub Actions workflow compiles the app and runs pytest on push/PR.
-- Historical replay and out-of-sample performance validation are still required before enabling alerts in a live deployment.
+- A causal five-engine replay harness is available in `app/replay.py`; run it with `scripts/replay_csv.py`. See [Historical replay guide](docs/HISTORICAL_REPLAY.md) for CSV format and the baseline assumptions.
+- Historical replay on real symbol data and out-of-sample performance validation are still required before enabling alerts in a live deployment.
 - Underlying OHLCV results are not option-premium P&L; that requires historical option-contract candles and realistic fills/costs.
 
 ## Safety and deployment policy
