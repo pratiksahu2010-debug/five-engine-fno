@@ -33,6 +33,8 @@ class ReplayConfig:
     stop_atr: float = 1.2
     target_r: float = 1.5
     max_bars: int = 12
+    morning_native: bool = False
+    morning_stop_atr: float = 2.5
     session_end: time = time(15, 30)
     candle_minutes: int = 5
 
@@ -75,12 +77,14 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
     atr = float(signal.atr)
     if not math.isfinite(entry) or entry <= 0 or not math.isfinite(atr) or atr <= 0:
         return None
-    raw_stop = entry - side * config.stop_atr * atr
+    native_morning = engine_id == "MORNING_V1" and config.morning_native
+    stop_atr = config.morning_stop_atr if native_morning else config.stop_atr
+    raw_stop = entry - side * stop_atr * atr
     stop = directional_round(raw_stop, info.tick, "down" if side > 0 else "up")
     risk = abs(entry - stop)
     if not math.isfinite(risk) or risk <= 0:
         return None
-    target = directional_round(
+    target = None if native_morning else directional_round(
         entry + side * config.target_r * risk, info.tick,
         "up" if side > 0 else "down",
     )
@@ -101,7 +105,7 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
         op, hi, lo, close = (float(bar[key]) for key in ("open", "high", "low", "close"))
         bars_held += 1
         hit_stop = lo <= stop if side > 0 else hi >= stop
-        hit_target = hi >= target if side > 0 else lo <= target
+        hit_target = (hi >= target if side > 0 else lo <= target) if target is not None else False
         if hit_stop:
             # Stop-first on same-bar collisions; adverse opening gaps get worse fills.
             exit_price = min(op, stop) if side > 0 else max(op, stop)
@@ -150,7 +154,8 @@ def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
     applied here.
     """
     frame = _validate_frame(raw_frame)
-    if config.max_bars < 1 or config.stop_atr <= 0 or config.target_r <= 0:
+    if (config.max_bars < 1 or config.stop_atr <= 0 or config.target_r <= 0
+            or config.morning_stop_atr <= 0):
         raise ValueError("invalid replay risk configuration")
     selected = tuple(engine_ids or REPLAY_ENGINES)
     unknown = set(selected) - set(REPLAY_ENGINES)
