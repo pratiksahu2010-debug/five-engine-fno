@@ -94,7 +94,7 @@ def _init():
 
             if config.RUN_SCHEDULER:
                 try:
-                    send(f"<b>✅ Normal F&amp;O signal bot started {datetime.now(IST):%d %b %H:%M} IST · store {candidate_store.kind}</b>", silent=True)
+                    send(f"<b>✅ Five-engine F&amp;O signal bot started {datetime.now(IST):%d %b %H:%M} IST · store {candidate_store.kind}</b>", silent=True)
                 except Exception:
                     log.exception("startup notification failed; scanner remains active")
 
@@ -224,19 +224,19 @@ def _safe_config():
         "timezone": "Asia/Kolkata",
         "candle_interval_minutes": config.ENGINE.candle_min,
         "fetch_delay_seconds": config.ENGINE.fetch_delay_sec,
-        "stale_max_bars": config.ENGINE.stale_max_bars,
-        "signal_start": config.NORMAL.first_signal.strftime("%H:%M"),
-        "signal_stop": config.NORMAL.last_entry.strftime("%H:%M"),
-        "session_end": config.NORMAL.session_end.strftime("%H:%M"),
-        "adx_min": config.NORMAL.adx_min,
-        "score_min": config.NORMAL.score_min,
         "ema_fast": config.IND.ema_fast,
         "ema_slow": config.IND.ema_slow,
         "rsi_period": config.IND.rsi_n,
+        "adx_period": config.IND.adx_n,
         "atr_period": config.IND.atr_n,
-        "sl_atr": config.NORMAL.sl_atr,
-        "tp1_r": config.NORMAL.tp1_r,
-        "tp2_r": config.NORMAL.tp2_r,
+        "engines": {
+            "A": config.ENABLE_ENGINE_A,
+            "D": config.ENABLE_ENGINE_D,
+            "G": config.ENABLE_ENGINE_G,
+            "MORNING_V1": config.ENABLE_MORNING_V1,
+            "HYBRID": config.ENABLE_HYBRID,
+        },
+        "option_min_days": config.OPTION_MIN_DAYS,
         "option_market_snapshot": config.OPTION_MARKET_SNAPSHOT,
         "option_liquidity_checks": config.OPTION_LIQUIDITY_CHECKS,
         "option_min_volume": config.OPTION_MIN_VOLUME,
@@ -254,7 +254,6 @@ def _safe_config():
         "signal_only": True,
         "orders_enabled": False,
     }
-
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -335,8 +334,9 @@ def readiness():
         return unavailable("application_not_initialized")
     if not config.RUN_SCHEDULER:
         return unavailable("scheduler_disabled")
-    if not config.ENABLE_NORMAL:
-        return unavailable("all_strategies_disabled")
+    if not any((config.ENABLE_ENGINE_A, config.ENABLE_ENGINE_D, config.ENABLE_ENGINE_G,
+                config.ENABLE_MORNING_V1, config.ENABLE_HYBRID)):
+        return unavailable("all_engines_disabled")
     if not config.UPSTOX_TOKEN:
         return unavailable("upstox_token_missing")
     if not config.ADMIN_TOKEN:
@@ -416,16 +416,13 @@ def readiness():
     # at 15:00:06 evaluates the candle that closed at 15:00, so it is still the
     # final eligible entry scan even though wall-clock time is now 15:00:06.
     scan_close_time = floor5(now).time()
-    entry_scan_window = (
-        now.weekday() < 5
-        and config.NORMAL.first_signal <= scan_close_time <= config.NORMAL.last_entry
-    )
-    # The 15:15 close is also a valid final tracking boundary. Use the same
-    # completed-candle clock here to avoid a false readiness failure at 15:15:06.
+    # Five-engine scanner evaluates completed 5m bars throughout the NSE session.
+    # Individual engines apply their own entry windows; readiness checks the shared scan.
     active_scan_window = (
         now.weekday() < 5
-        and config.NORMAL.first_signal <= scan_close_time <= config.NORMAL.session_end
+        and time(9, 20) <= scan_close_time <= time(15, 15)
     )
+    entry_scan_window = active_scan_window
     scanner_health = {
         "last_cycle_started_at": getattr(engine, "last_cycle_started_at", None),
         "last_cycle_completed_at": getattr(engine, "last_cycle_completed_at", None),
@@ -488,18 +485,23 @@ def readiness():
         if scanner_health["last_cycle_error"]:
             return unavailable("scanner_cycle_failed")
 
-        normal_result = (scanner_health["last_cycle_result"] or {}).get("normal", {})
-        if not isinstance(normal_result, dict):
+        engine_results = scanner_health["last_cycle_result"] or {}
+        enabled_results = [
+            value for name, value in engine_results.items()
+            if isinstance(value, dict) and value.get("scope") != "disabled"
+        ]
+        if not enabled_results:
             return unavailable("scanner_result_invalid")
+        scan_result = enabled_results[0]
 
         if entry_scan_window:
             successful_age = age_seconds(scanner_health["last_successful_cycle_at"])
             if successful_age is None or successful_age > 8 * 60:
                 return unavailable("scanner_has_no_recent_successful_cycle")
             try:
-                expected = int(normal_result.get("symbols") or 0)
-                loaded = int(normal_result.get("loaded") or 0)
-                fresh = int(normal_result.get("fresh") or 0)
+                expected = int(scan_result.get("symbols") or 0)
+                loaded = int(scan_result.get("loaded") or 0)
+                fresh = int(scan_result.get("fresh") or 0)
             except (AttributeError, TypeError, ValueError):
                 return unavailable("scanner_result_invalid")
             if expected != EXPECTED_UNIVERSE_SIZE:
@@ -528,14 +530,14 @@ def readiness():
             # After the last entry time, a legitimate cycle may only track
             # existing signals/armed setups—or be idle when there is nothing
             # left to track. Do not demand a fresh 150-symbol entry scan.
-            scope = normal_result.get("scope")
+            scope = scan_result.get("scope")
             if scope not in ("tracking", "idle"):
                 return unavailable("scanner_tracking_cycle_invalid")
             if scope == "tracking":
                 try:
-                    expected = int(normal_result.get("symbols") or 0)
-                    loaded = int(normal_result.get("loaded") or 0)
-                    fresh = int(normal_result.get("fresh") or 0)
+                    expected = int(scan_result.get("symbols") or 0)
+                    loaded = int(scan_result.get("loaded") or 0)
+                    fresh = int(scan_result.get("fresh") or 0)
                 except (AttributeError, TypeError, ValueError):
                     return unavailable("scanner_result_invalid")
                 minimum_loaded = max(1, int(expected * 0.90))
@@ -578,7 +580,7 @@ def readiness():
             "last_cycle_result": scanner_health["last_cycle_result"],
             "paused": scanner_health["paused"],
             "standby_during_rolling_deploy": scanner_health["scanner_standby"],
-            "strategy_enabled": True,
+            "strategy_enabled": any((config.ENABLE_ENGINE_A, config.ENABLE_ENGINE_D, config.ENABLE_ENGINE_G, config.ENABLE_MORNING_V1, config.ENABLE_HYBRID)),
         },
         "upstox": {
             "token_configured": bool(config.UPSTOX_TOKEN),
@@ -728,8 +730,8 @@ def force(request: Request, module: str = "all"):
         return error
     if not _auth(request):
         return JSONResponse(status_code=401, content={"error": "unauthorized"})
-    if module not in ("all", "normal"):
-        return JSONResponse(status_code=400, content={"error": "module must be all or normal"})
+    if module not in ("all", "A", "D", "G", "MORNING_V1", "HYBRID"):
+        return JSONResponse(status_code=400, content={"error": "module must be all, A, D, G, MORNING_V1 or HYBRID"})
 
     def run():
         result = candidate.run_boundary(datetime.now(IST), only=None if module == "all" else module, force=True)
