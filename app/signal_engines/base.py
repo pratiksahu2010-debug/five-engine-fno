@@ -62,7 +62,10 @@ def fresh_cross(df, side: int, max_age: int = 2) -> bool:
     """True only for a same-session EMA9/21 cross on the current or prior 2 bars."""
     if len(df) < max_age + 2 or "ema9" not in df or "ema21" not in df:
         return False
-    diff = (df["ema9"] - df["ema21"]).astype(float)
+    # Only the current and previous max_age bars can qualify. Restrict the
+    # calculation to the required prefix instead of scanning the full history.
+    window = df.iloc[-(max_age + 2):]
+    diff = (window["ema9"] - window["ema21"]).astype(float)
     signs = diff.apply(lambda x: 1 if x > 0 else (-1 if x < 0 else 0)).to_numpy()
     current = len(signs) - 1
     for age in range(max_age + 1):
@@ -71,6 +74,6 @@ def fresh_cross(df, side: int, max_age: int = 2) -> bool:
             continue
         before, after = signs[at - 1], signs[at]
         crossed = before <= 0 and after > 0 if side > 0 else before >= 0 and after < 0
-        if crossed and df.index[at].date() == df.index[-1].date():
+        if crossed and window.index[at].date() == window.index[-1].date():
             return True
     return False
