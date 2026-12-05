@@ -17,6 +17,8 @@ def evaluate(info: SymbolInfo, df: pd.DataFrame, f: Features, ctx: Ctx | None = 
         return None, "insufficient_history"
     if not math.isfinite(f.atr) or f.atr <= 0:
         return None, "invalid_atr"
+    if not all(math.isfinite(value) for value in (f.ema9, f.ema21, f.close, f.vwap, f.rsi, f.pdi, f.mdi)):
+        return None, "invalid_confirmation_data"
     if not math.isfinite(f.adx) or f.adx < 20:
         return None, "adx_min"
     if f.ema9 > f.ema21 and f.close > f.vwap:
