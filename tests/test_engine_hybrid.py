@@ -51,3 +51,10 @@ def test_hybrid_rejects_high_atr_percent():
     f.atr_pct = 0.41
     sig, reason = evaluate(info, df, f, Ctx())
     assert sig is None and reason == "atr_pct_max"
+
+
+def test_hybrid_fails_closed_when_directional_indicators_are_missing():
+    df, f, info = case(1)
+    f.pdi = float("nan")
+    sig, reason = evaluate(info, df, f, Ctx())
+    assert sig is None and reason == "invalid_market_data"
