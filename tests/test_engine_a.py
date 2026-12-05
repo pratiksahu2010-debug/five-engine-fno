@@ -63,3 +63,10 @@ def test_a_rejects_wrong_rsi_and_di():
     signal, reason = evaluate(info, df, f, Ctx())
     assert signal is None
     assert reason == "rsi_direction"
+
+
+def test_a_fails_closed_when_directional_indicators_are_missing():
+    df, f, info = make_case(1, 0)
+    f.mdi = float("nan")
+    signal, reason = evaluate(info, df, f, Ctx())
+    assert signal is None and reason == "invalid_confirmation_data"
