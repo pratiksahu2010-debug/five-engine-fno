@@ -102,3 +102,37 @@ def test_replay_rejects_naive_timestamps():
         assert "timezone-aware" in str(exc)
     else:
         raise AssertionError("naive timestamps must be rejected")
+
+
+class AlwaysStrategy:
+    def evaluate(self, info, frame, features, ctx):
+        return SimpleNamespace(side="LONG", atr=1.0), None
+
+
+def test_replay_mirrors_g_and_morning_one_signal_per_symbol_per_day(monkeypatch):
+    monkeypatch.setattr(replay, "add_indicators", lambda frame: frame.copy())
+    monkeypatch.setattr(
+        replay, "compute_features",
+        lambda history, candle_minutes: SimpleNamespace(atr=1.0),
+    )
+    monkeypatch.setitem(replay.REPLAY_ENGINES, "G", AlwaysStrategy())
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "G", tick=0.05)
+    day_one = pd.date_range(
+        "2026-12-01 09:15", periods=46, freq="5min", tz="Asia/Kolkata"
+    )
+    day_two = pd.date_range(
+        "2026-12-02 09:15", periods=46, freq="5min", tz="Asia/Kolkata"
+    )
+    index = day_one.append(day_two)
+    frame = pd.DataFrame({
+        "open": [100.0] * len(index), "high": [101.0] * len(index),
+        "low": [99.0] * len(index), "close": [100.0] * len(index),
+        "volume": [1000.0] * len(index),
+    }, index=index)
+
+    trades = replay.replay_symbol(info, frame, engine_ids=["G"])
+
+    assert len(trades) == 2
+    assert {pd.Timestamp(row["signal_bar_ts"]).date() for row in trades} == {
+        day_one[-1].date(), day_two[-1].date()
+    }
