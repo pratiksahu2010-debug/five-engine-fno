@@ -105,10 +105,12 @@ def add_morning_breakout_features(frame: pd.DataFrame) -> pd.DataFrame:
     # Morning V1; offline replay still receives raw OHLCV and builds them here.
     indicator_columns = {"ema9", "ema21", "vwap", "rsi", "adx", "pdi", "mdi", "atr"}
     out = frame.copy() if indicator_columns.issubset(frame.columns) else add_indicators(frame)
-    volume = pd.to_numeric(out["volume"], errors="coerce")
-    prior_nonzero = volume.where(volume > 0).shift(1)
-    out["rvol20"] = volume / prior_nonzero.rolling(20, min_periods=20).mean()
-    out["bias15"] = _completed_15m_bias(out)
+    if "rvol20" not in out:
+        volume = pd.to_numeric(out["volume"], errors="coerce")
+        prior_nonzero = volume.where(volume > 0).shift(1)
+        out["rvol20"] = volume / prior_nonzero.rolling(20, min_periods=20).mean()
+    if "bias15" not in out:
+        out["bias15"] = _completed_15m_bias(out)
     return out
 
 
