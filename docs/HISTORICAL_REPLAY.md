@@ -21,6 +21,20 @@ The report retains overlapping engine signals. It is not a portfolio simulation 
 
 **Important:** Results are gross underlying-price R. They are not the user's 6–7% option-premium target or option-premium P&L. That requires historical candles for the exact selected option contracts and realistic option fills/costs.
 
+## Current 144-stock archive
+
+The current research run uses the 144-stock five-minute underlying OHLCV archive retrieved from the legacy bot's GitHub Actions artifact, covering 2026-09-05 through 2026-12-04. The 144 symbols exactly match the new bot's fixed stock F&O universe. The archive contains 650,016 rows: 4,500 regular-session bars per symbol across 60 standard NSE sessions, plus 14 bars per symbol for the separate 2026-11-08 Muhurat session.
+
+The Muhurat bars are valid special-session data, not corrupt rows. NSE Circular [NSE/CMTR/76941](https://archives.nseindia.com/content/circulars/CMTR76941.pdf) sets the special Sunday session from 14:20 to 15:30 IST. The 14-bar session is excluded from the standard-session baseline and 42/18 chronological split because it is not a regular 75-bar session and has a different market schedule. It can be analyzed separately with a special-session-aware replay.
+
+The regular-session split is:
+- Training block: 42 sessions, 2026-09-07 to 2026-11-06
+- Warm-up within training block: first 8 sessions
+- Scored training: remaining 34 sessions, 2026-09-18 to 2026-11-06
+- Untouched validation: 18 sessions, 2026-11-09 to 2026-12-04
+
+This archive contains stock underlyings only; it does not include index candles or historical CE/PE option-premium candles. The archive is kept outside this repository rather than committing the raw market data.
+
 ## CSV format
 
 Provide one symbol per CSV, with these columns:
@@ -70,4 +84,4 @@ To replay one engine, set for example `--engines A`. To replay a group, use `--e
 4. Review sample size, expectancy, profit factor, drawdown, symbol/session concentration and overlapping signals—not win rate alone.
 5. Do not enable any live engine until the holdout result and option-premium validation are reviewed and explicitly accepted.
 
-No historical dataset is bundled in this repository yet. Supply the completed 5-minute CSVs before interpreting any performance result.
+The raw archive is not bundled in this repository. The current 144-stock research run uses the external archive described above.
