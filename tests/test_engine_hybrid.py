@@ -58,3 +58,15 @@ def test_hybrid_fails_closed_when_directional_indicators_are_missing():
     f.pdi = float("nan")
     sig, reason = evaluate(info, df, f, Ctx())
     assert sig is None and reason == "invalid_market_data"
+
+
+def test_hybrid_fails_closed_when_rvol_or_atr_percent_is_missing():
+    df, f, info = case(1)
+    f.rvol = float("nan")
+    sig, reason = evaluate(info, df, f, Ctx())
+    assert sig is None and reason == "invalid_market_data"
+
+    df, f, info = case(1)
+    f.atr_pct = float("nan")
+    sig, reason = evaluate(info, df, f, Ctx())
+    assert sig is None and reason == "invalid_market_data"
