@@ -1,4 +1,4 @@
-"""Shared types and helpers for the three signal modules."""
+"""Shared types and helpers for the five independent signal engines."""
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
