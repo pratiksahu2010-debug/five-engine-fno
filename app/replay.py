@@ -158,16 +158,25 @@ def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
         raise ValueError(f"unknown engine IDs: {sorted(unknown)}")
     enriched = add_indicators(frame)
     trades = []
+    one_per_day = {"G", "MORNING_V1"}
+    signaled_days = {engine_id: set() for engine_id in selected}
     for pos in range(44, len(enriched) - 1):
         history = enriched.iloc[:pos + 1]
         features = compute_features(history, config.candle_minutes)
         if features is None:
             continue
+        signal_day = frame.index[pos].date()
         for engine_id in selected:
+            if engine_id in one_per_day and signal_day in signaled_days[engine_id]:
+                continue
             strategy = REPLAY_ENGINES[engine_id]
             signal, _reason = strategy.evaluate(info, history, features, Ctx())
             if signal is None:
                 continue
+            if engine_id in one_per_day:
+                # Mirror the live DB-backed daily signal cap even when the
+                # next bar is missing and no replay trade can be filled.
+                signaled_days[engine_id].add(signal_day)
             trade = _simulate_one(signal, frame, pos, info, engine_id, config)
             if trade is not None:
                 trades.append(trade)
