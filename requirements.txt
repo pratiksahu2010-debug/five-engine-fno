@@ -8,3 +8,4 @@ requests>=2.31
 pandas>=2.2
 numpy>=1.26
 psycopg2-binary>=2.9
+pytest>=8.0,<9.0
