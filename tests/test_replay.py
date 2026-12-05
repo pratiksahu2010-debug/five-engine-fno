@@ -39,11 +39,11 @@ def fixture_frame():
 
 
 def patch_replay(monkeypatch, strategy):
-    monkeypatch.setattr(replay, "add_indicators", lambda frame: frame.copy())
+    monkeypatch.setattr(replay, "_add_replay_features", lambda frame: frame.copy())
     monkeypatch.setattr(
-        replay, "compute_features",
-        lambda history, candle_minutes: SimpleNamespace(
-            atr=1.0, bar_end=history.index[-1] + pd.Timedelta(minutes=candle_minutes)
+        replay, "_features_at",
+        lambda history, pos, candle_minutes: SimpleNamespace(
+            atr=1.0, bar_end=history.index[pos] + pd.Timedelta(minutes=candle_minutes)
         ),
     )
     monkeypatch.setitem(replay.REPLAY_ENGINES, "A", strategy)
@@ -112,11 +112,11 @@ class AlwaysStrategy:
 
 
 def test_replay_mirrors_g_and_morning_one_signal_per_symbol_per_day(monkeypatch):
-    monkeypatch.setattr(replay, "add_indicators", lambda frame: frame.copy())
+    monkeypatch.setattr(replay, "_add_replay_features", lambda frame: frame.copy())
     monkeypatch.setattr(
-        replay, "compute_features",
-        lambda history, candle_minutes: SimpleNamespace(
-            atr=1.0, bar_end=history.index[-1] + pd.Timedelta(minutes=candle_minutes)
+        replay, "_features_at",
+        lambda history, pos, candle_minutes: SimpleNamespace(
+            atr=1.0, bar_end=history.index[pos] + pd.Timedelta(minutes=candle_minutes)
         ),
     )
     monkeypatch.setitem(replay.REPLAY_ENGINES, "G", AlwaysStrategy())
