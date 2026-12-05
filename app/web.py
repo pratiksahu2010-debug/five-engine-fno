@@ -1,7 +1,7 @@
 """FastAPI application for the Normal NSE F&O signal bot.
 
 Exactly one Gunicorn/Uvicorn worker is required because the scanner is in-process.
-The strategy remains in app.mod_normal; this module only hosts the application.
+The five independent signal engines are dispatched by app.engine; this module hosts the application.
 """
 import hmac
 import logging
