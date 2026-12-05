@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from datetime import time
 import pandas as pd
 
 from ..common import Ctx, Signal, SymbolInfo
@@ -15,7 +16,7 @@ ENGINE_VERSION = "1.0.0"
 def evaluate(info: SymbolInfo, df: pd.DataFrame, f: Features, ctx: Ctx | None = None):
     if not isinstance(df.index, pd.DatetimeIndex) or len(df) < 3:
         return None, "insufficient_history"
-    if not (pd.Timestamp("10:00").time() <= f.bar_end.time() <= pd.Timestamp("14:00").time()):
+    if not (time(10, 0) <= f.bar_end.time() <= time(14, 0)):
         return None, "time_window"
     if not all(math.isfinite(x) for x in (f.atr, f.atr_pct, f.close, f.vwap)) or f.atr <= 0 or f.vwap <= 0:
         return None, "invalid_market_data"
