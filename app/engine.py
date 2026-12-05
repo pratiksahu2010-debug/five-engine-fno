@@ -23,7 +23,7 @@ from .config import (
 )
 from .indicators import add_indicators, compute_features
 from .market_stream import UpstoxMarketStream
-from .options import initial_option_tracking, update_option_tracking
+from .options import initial_option_tracking
 from .scanner_lease import ScannerLease
 from .signal_engines import ema_cross, donchian, opening_range, morning_v1, hybrid
 from .telegram import format_signal, send
@@ -227,7 +227,7 @@ class Engine:
             "trade_day": now.date(), "entry": sig.entry, "sl": sig.sl,
             "tp1": sig.tp1, "tp2": sig.tp2, "score": sig.score,
             "trig": sig.trigger, "details": details,
-            "option_tracking": initial_option_tracking(sig.option),
+            "option_tracking": initial_option_tracking(sig.option.get("_key", ""), {}, 20),
         }
         try:
             signal_id = self.store.add_signal(row)
@@ -360,7 +360,7 @@ class Engine:
                 diag["evaluate_seconds"] = round(_time.monotonic() - evaluate_started, 3)
                 diag["duration_seconds"] = round(_time.monotonic() - started, 3)
                 output[module_id] = diag
-            self._deliver_pending({"rejects": {}})
+            self._deliver_pending({"rejects": __import__("collections").Counter()})
             self.last_cycle_result = {
                 module: {key: value for key, value in diag.items()
                          if key in ("scope", "symbols", "loaded", "fresh", "signals",
@@ -388,10 +388,7 @@ class Engine:
     def housekeeping(self, now: datetime):
         self._deliver_pending({"rejects": {}})
         if now.weekday() < 5 and now.time() >= time(15, 20):
-            try:
-                self.store.expire_old(now.date() + timedelta(days=1))
-            except Exception:
-                log.exception("end-of-day expiry housekeeping failed")
+            # Keep same-day open signals available for the final completed-bar tracker.
 
     def heartbeat_text(self, module: str, diag: dict) -> str:
         return (f"<b>{module} scanner</b> · {diag.get('loaded', 0)}/"
