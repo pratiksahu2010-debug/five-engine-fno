@@ -18,7 +18,7 @@ def evaluate(info: SymbolInfo, df: pd.DataFrame, f: Features, ctx: Ctx | None = 
         return None, "insufficient_history"
     if not (time(10, 0) <= f.bar_end.time() <= time(14, 0)):
         return None, "time_window"
-    if not all(math.isfinite(x) for x in (f.atr, f.atr_pct, f.close, f.vwap)) or f.atr <= 0 or f.vwap <= 0:
+    if not all(math.isfinite(x) for x in (f.atr, f.atr_pct, f.close, f.vwap, f.ema9, f.ema21, f.rsi, f.pdi, f.mdi)) or f.atr <= 0 or f.vwap <= 0:
         return None, "invalid_market_data"
     if not math.isfinite(f.adx) or f.adx < 30:
         return None, "adx_min"
