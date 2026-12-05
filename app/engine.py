@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections import Counter
 import time as _time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -398,7 +399,7 @@ class Engine:
             self.lock.release()
 
     def housekeeping(self, now: datetime):
-        self._deliver_pending({"rejects": {}})
+        self._deliver_pending({"rejects": Counter()})
         if now.weekday() < 5 and now.time() >= time(15, 20):
             # Keep same-day open signals available for the final completed-bar tracker.
 
