@@ -9,6 +9,7 @@ The replay uses completed 5-minute underlying candles, evaluates a signal at the
 - Stop: 1.2 × signal-bar ATR
 - Target: 1.5R
 - Maximum holding period: 12 completed bars
+- Live scanner entry window: 09:20–15:00 IST
 - No overnight positions
 - Stop wins when stop and target are both touched in one candle
 - Adverse gaps through the stop are filled at the worse opening price
