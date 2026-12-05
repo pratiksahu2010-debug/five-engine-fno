@@ -118,7 +118,7 @@ def test_replay_mirrors_g_and_morning_one_signal_per_symbol_per_day(monkeypatch)
     monkeypatch.setitem(replay.REPLAY_ENGINES, "G", AlwaysStrategy())
     info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "G", tick=0.05)
     day_one = pd.date_range(
-        "2026-12-01 09:15", periods=46, freq="5min", tz="Asia/Kolkata"
+        "2026-12-01 09:15", periods=75, freq="5min", tz="Asia/Kolkata"
     )
     day_two = pd.date_range(
         "2026-12-02 09:15", periods=46, freq="5min", tz="Asia/Kolkata"
