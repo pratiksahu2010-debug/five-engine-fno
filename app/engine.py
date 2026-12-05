@@ -119,7 +119,7 @@ class Engine:
         today = now.strftime("%Y-%m-%d")
         if self.uni and self.uni.built_on == today and getattr(self.uni, "ready", True):
             return
-        if now.time() < time(7, 30) and self.uni is not None:
+        if now.weekday() >= 5 or now.time() < time(7, 30):
             return
         uni = self.builder(now)
         self.uni = uni
@@ -434,6 +434,9 @@ class Engine:
         output = {}
         try:
             self.scanner_lease.start_heartbeat()
+            if not force and (now.weekday() >= 5 or now.time() < time(7, 30)
+                              or now.time() > time(15, 20)):
+                return {"session": {"scope": "idle", "signals": 0}}
             self.ensure_universe(now)
             if self.uni is None or not getattr(self.uni, "ready", True):
                 return {"universe": {"scope": "universe_incomplete", "signals": 0,
@@ -561,8 +564,9 @@ class Engine:
 
     def housekeeping(self, now: datetime):
         # Poll the durable outbox at a bounded cadence; scheduler wakes every 2 seconds.
+        poll_interval = 30 if time(9, 0) <= now.time() <= time(16, 0) else 120
         if self._last_outbox_poll_at is not None:
-            if now - self._last_outbox_poll_at < timedelta(seconds=10):
+            if now - self._last_outbox_poll_at < timedelta(seconds=poll_interval):
                 return
         self._last_outbox_poll_at = now
         self._deliver_pending({"rejects": Counter()})
