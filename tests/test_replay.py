@@ -42,7 +42,9 @@ def patch_replay(monkeypatch, strategy):
     monkeypatch.setattr(replay, "add_indicators", lambda frame: frame.copy())
     monkeypatch.setattr(
         replay, "compute_features",
-        lambda history, candle_minutes: SimpleNamespace(atr=1.0),
+        lambda history, candle_minutes: SimpleNamespace(
+            atr=1.0, bar_end=history.index[-1] + pd.Timedelta(minutes=candle_minutes)
+        ),
     )
     monkeypatch.setitem(replay.REPLAY_ENGINES, "A", strategy)
 
@@ -181,3 +183,22 @@ def test_morning_native_replay_holds_until_session_close_without_stop(monkeypatc
     assert len(trades) == 1
     assert trades[0]["exit_reason"] == "EOD"
     assert trades[0]["bars_held"] == 30
+
+
+def test_replay_mirrors_live_scanner_entry_time_window(monkeypatch):
+    strategy = OneShotStrategy()
+    patch_replay(monkeypatch, strategy)
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05)
+    index = pd.date_range(
+        "2026-12-01 14:00", periods=47, freq="5min", tz="Asia/Kolkata"
+    )
+    frame = pd.DataFrame({
+        "open": [100.0] * 47, "high": [101.0] * 47,
+        "low": [99.0] * 47, "close": [100.0] * 47,
+        "volume": [1000.0] * 47,
+    }, index=index)
+
+    trades = replay.replay_symbol(info, frame, engine_ids=["A"])
+
+    assert trades == []
+    assert strategy.calls == 0
