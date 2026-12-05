@@ -41,7 +41,7 @@ def evaluate(info: SymbolInfo, df: pd.DataFrame, f: Features, ctx: Ctx | None = 
             return None, "rsi_direction"
         if not math.isfinite(f.adx) or f.adx <= 18:
             return None, "adx_min"
-        if f.rvol < 1.5:
+        if not math.isfinite(f.rvol) or f.rvol < 1.5:
             return None, "rvol_min"
         if f.pdi <= f.mdi:
             return None, "di_direction"
