@@ -448,9 +448,8 @@ class Engine:
             self.lock.release()
 
     def housekeeping(self, now: datetime):
+        # Keep same-day open signals available for the final completed-bar tracker.
         self._deliver_pending({"rejects": Counter()})
-        if now.weekday() < 5 and now.time() >= time(15, 20):
-            # Keep same-day open signals available for the final completed-bar tracker.
 
     def heartbeat_text(self, module: str, diag: dict) -> str:
         return (f"<b>{module} scanner</b> · {diag.get('loaded', 0)}/"
