@@ -92,6 +92,10 @@ def loop(engine: Engine, stop: threading.Event):
         _notify_auth_state(engine, now)
         _notify_option_quote_access(engine, now)
         try:
+            engine.prewarm(now)
+        except Exception:
+            log.exception("pre-market history prewarm failed")
+        try:
             engine.housekeeping(now)
         except Exception:
             log.exception("housekeeping failed")
