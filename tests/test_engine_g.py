@@ -7,11 +7,13 @@ from app.indicators import Features
 from app.signal_engines.opening_range import evaluate
 
 
-def case(breakout=True):
+def case(breakout=True, previous_already_outside=False):
     idx = pd.date_range("2026-11-03 09:15", periods=4, freq="5min", tz="Asia/Kolkata")
     highs = [101.0, 102.0, 101.5, 104.0 if breakout else 102.0]
     lows = [99.0, 99.5, 98.5, 102.0 if breakout else 99.0]
     closes = [100.0, 101.0, 100.0, 103.0 if breakout else 101.0]
+    if previous_already_outside:
+        highs[-2], lows[-2], closes[-2] = 104.0, 102.5, 103.0
     df = pd.DataFrame({"open": closes, "high": highs, "low": lows, "close": closes}, index=idx)
     ts = idx[-1]
     f = Features(ts, ts + timedelta(minutes=5), closes[-1], highs[-1], lows[-1], closes[-1],
@@ -37,3 +39,9 @@ def test_g_requires_exact_first_three_bars():
     df = df.drop(df.index[1])
     sig, reason = evaluate(info, df, f, Ctx())
     assert sig is None and reason == "opening_range_incomplete"
+
+
+def test_g_rejects_a_late_bar_after_the_range_was_already_broken():
+    df, f, info = case(True, previous_already_outside=True)
+    sig, reason = evaluate(info, df, f, Ctx())
+    assert sig is None and reason == "breakout_not_fresh"
