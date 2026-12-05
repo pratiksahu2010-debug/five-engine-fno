@@ -189,7 +189,7 @@ The following source modules now exist in this repository: `app/config.py`, `app
 - Each engine uses its own stable ID, version, rejection reasons, and per-engine DB deduplication.
 - G and Morning V1 enforce one signal per symbol per session. The common runtime enforces the 09:20–15:00 IST entry window and completed-candle freshness.
 - Option resolution checks nearby contracts and quote liquidity when quotes are available. If no quote-verified candidate exists, the nearest-ATM contract is explicitly labelled `ATM_FALLBACK_UNVERIFIED`; when strict liquidity checks are enabled, unverified fallback is suppressed.
-- Five independent environment switches are provided: `ENABLE_ENGINE_A`, `ENABLE_ENGINE_D`, `ENABLE_ENGINE_G`, `ENABLE_MORNING_V1`, and `ENABLE_HYBRID`.
+- Five independent environment switches are provided: `ENABLE_ENGINE_A`, `ENABLE_ENGINE_D`, `ENABLE_ENGINE_G`, `ENABLE_MORNING_V1`, and `ENABLE_HYBRID`. All default to `0`; explicitly enable only after that engine passes chronological replay and untouched holdout review.
 - The old `mod_normal.py` signal module is deliberately not copied or imported by the new scanner. Legacy Normal settings remain only as compatibility definitions in the copied config module and do not gate the new engines.
 
 ### Test status and next gates
