@@ -35,6 +35,8 @@ def evaluate(info: SymbolInfo, df: pd.DataFrame, f: Features, ctx: Ctx | None = 
     previous_close = float(session["close"].iloc[-2])
     if not math.isfinite(previous_close):
         return None, "invalid_previous_close"
+    if not all(math.isfinite(value) for value in (f.ema9, f.ema21, f.close, f.vwap, f.rsi, f.pdi, f.mdi, f.adx)):
+        return None, "invalid_confirmation_data"
     if f.close > or_high:
         if previous_close > or_high:
             return None, "breakout_not_fresh"
