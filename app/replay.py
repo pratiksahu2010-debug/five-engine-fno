@@ -89,7 +89,14 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
         "up" if side > 0 else "down",
     )
 
-    last_pos = min(len(frame) - 1, entry_pos + config.max_bars - 1)
+    if native_morning:
+        same_session = [
+            pos for pos in range(entry_pos, len(frame))
+            if frame.index[pos].date() == signal_ts.date()
+        ]
+        last_pos = same_session[-1] if same_session else entry_pos - 1
+    else:
+        last_pos = min(len(frame) - 1, entry_pos + config.max_bars - 1)
     exit_price = None
     exit_ts = None
     exit_reason = None
