@@ -19,6 +19,8 @@ def evaluate(info: SymbolInfo, df: pd.DataFrame, f: Features, ctx: Ctx | None = 
         return None, "missing_ohlc"
     if not math.isfinite(f.atr) or f.atr <= 0:
         return None, "invalid_atr"
+    if not all(math.isfinite(value) for value in (f.ema9, f.ema21, f.close, f.vwap, f.rsi, f.pdi, f.mdi, f.adx, f.rvol)):
+        return None, "invalid_confirmation_data"
     prior = df.iloc[-13:-1]       # 12 completed bars; signal bar excluded
     prior_before = df.iloc[-14:-2]  # prior channel used to test freshness
     if len(prior) != 12 or len(prior_before) != 12:
