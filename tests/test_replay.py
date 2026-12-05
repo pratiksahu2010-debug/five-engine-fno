@@ -204,3 +204,25 @@ def test_replay_mirrors_live_scanner_entry_time_window(monkeypatch):
 
     assert trades == []
     assert strategy.calls == 0
+
+
+def test_combined_morning_native_variant_reuses_one_signal_evaluation(monkeypatch):
+    strategy = OneShotStrategy()
+    patch_replay(monkeypatch, strategy)
+    monkeypatch.setitem(replay.REPLAY_ENGINES, "MORNING_V1", strategy)
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "G", tick=0.05)
+    frame = fixture_frame()
+    frame.iloc[45, frame.columns.get_loc("low")] = 98.5
+
+    trades = replay.replay_symbol(
+        info, frame, engine_ids=["MORNING_V1"], include_morning_native=True,
+    )
+
+    assert {trade["engine"] for trade in trades} == {
+        "MORNING_V1", "MORNING_V1_NATIVE"
+    }
+    by_engine = {trade["engine"]: trade for trade in trades}
+    assert by_engine["MORNING_V1"]["exit_reason"] == "SL"
+    assert by_engine["MORNING_V1_NATIVE"]["target"] is None
+    assert by_engine["MORNING_V1_NATIVE"]["stop"] == 98.0
+    assert by_engine["MORNING_V1_NATIVE"]["exit_reason"] == "TIME"
