@@ -262,6 +262,17 @@ class Engine:
         if sig.option is None:
             diag["rejects"]["option_unavailable"] += 1
             return False
+        option_key = sig.option.get("_key")
+        if option_key and self.market_stream is not None and option_key not in self._stream_keys:
+            base_keys = [item.key for item in (self.uni.normal if self.uni else []) if item.key]
+            base_set = set(base_keys)
+            option_keys = [item for item in self._stream_keys if item not in base_set]
+            option_keys.append(option_key)
+            self._stream_keys = list(dict.fromkeys(base_keys + option_keys[-1000:]))
+            try:
+                self.market_stream.set_keys(self._stream_keys)
+            except Exception:
+                log.exception("could not subscribe selected option quote for %s", sig.symbol)
         details = {
             "engine_id": sig.module,
             "engine_version": "1.0.0",
