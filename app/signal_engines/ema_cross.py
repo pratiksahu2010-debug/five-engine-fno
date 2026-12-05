@@ -23,6 +23,8 @@ def evaluate(info: SymbolInfo, df: pd.DataFrame, f: Features, ctx: Ctx | None = 
         return None, "adx_min"
     if f.ema9 > f.ema21 and f.close > f.vwap:
         side = 1
+        if not fresh_cross(df, side, max_age=2):
+            return None, "fresh_cross_missing"
         # Research-backed stricter LONG profile: stronger trend plus a decisive
         # completed-candle close near its high. SHORT rules remain unchanged.
         if f.adx < 30:
@@ -35,14 +37,14 @@ def evaluate(info: SymbolInfo, df: pd.DataFrame, f: Features, ctx: Ctx | None = 
             return None, "di_direction"
     elif f.ema9 < f.ema21 and f.close < f.vwap:
         side = -1
+        if not fresh_cross(df, side, max_age=2):
+            return None, "fresh_cross_missing"
         if not 32 <= f.rsi <= 48:
             return None, "rsi_direction"
         if f.mdi <= f.pdi:
             return None, "di_direction"
     else:
         return None, "ema_vwap_alignment"
-    if not fresh_cross(df, side, max_age=2):
-        return None, "fresh_cross_missing"
     trigger = "strict_long_adx30_closepos80" if side > 0 else "fresh_ema9_21_cross"
     reasons = [
         "Fresh EMA9/EMA21 crossover within the last 3 completed bars",
