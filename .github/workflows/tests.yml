@@ -17,6 +17,8 @@ jobs:
           cache: pip
       - name: Install dependencies
         run: pip install --disable-pip-version-check -r requirements.txt
+      - name: Install test runner
+        run: pip install "pytest>=8.0,<9.0"
       - name: Compile application
         run: python -m compileall -q app
       - name: Run tests
