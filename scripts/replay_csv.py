@@ -19,7 +19,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.common import SymbolInfo
-from app.replay import replay_symbol, summarize_replay
+from app.replay import ReplayConfig, replay_symbol, summarize_replay
 
 
 def main():
@@ -30,6 +30,10 @@ def main():
     parser.add_argument("--tick", type=float, default=0.05)
     parser.add_argument("--timestamp-column", default="timestamp")
     parser.add_argument("--engines", default="A,D,G,MORNING_V1,HYBRID")
+    parser.add_argument(
+        "--morning-native", action="store_true",
+        help="Replay Morning V1 with its separate 2.5 ATR stop and no fixed target",
+    )
     parser.add_argument("--trades-out", default="replay_trades.csv")
     args = parser.parse_args()
 
@@ -47,7 +51,7 @@ def main():
         symbol=args.symbol.upper(), key=args.instrument_key, module="fno",
         tick=args.tick,
     )
-    trades = replay_symbol(info, data, engine_ids=engines)
+    trades = replay_symbol(info, data, engine_ids=engines, config=ReplayConfig(morning_native=args.morning_native))
     summary = summarize_replay(trades)
     pd.DataFrame(trades).to_csv(args.trades_out, index=False)
     print(json.dumps({
