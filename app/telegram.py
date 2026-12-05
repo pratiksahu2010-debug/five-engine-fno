@@ -12,6 +12,13 @@ from .common import Signal
 from .config import DRY_RUN, TELEGRAM_CHAT_ID, TELEGRAM_TOKEN
 
 log = logging.getLogger("telegram")
+ENGINE_LABELS = {
+    "A": "A · EMA crossover",
+    "D": "D · Donchian breakout",
+    "G": "G · Opening-range breakout",
+    "MORNING_V1": "Morning V1 · trend breakout",
+    "HYBRID": "Hybrid · EMA/VWAP momentum",
+}
 _lock = threading.Lock()
 _delivery_lock = threading.Lock()
 _last = [0.0]
@@ -36,6 +43,7 @@ def format_signal(sig: Signal) -> str:
     lines = [
         f"{dot} {_b(sig.symbol)} · {_b(label)}",
         _b(f"5m candle closed {close_time} IST"),
+        _b(f"Engine {ENGINE_LABELS.get(sig.module, sig.module)}"),
         _b(f"Entry {fmt_price(sig.entry)}"),
         _b(f"Stop loss {fmt_price(sig.sl)} · {risk / sig.entry * 100:.2f}% risk"),
         _b(f"Target 1 {fmt_price(sig.tp1)} ({rr1:.1f}R) · Target 2 {fmt_price(sig.tp2)} ({rr2:.1f}R)"),
