@@ -28,6 +28,7 @@ REPLAY_ENGINES = {
     "MORNING_V1": morning_v1,
     "HYBRID": hybrid,
 }
+_ORIGINAL_REPLAY_ENGINES = dict(REPLAY_ENGINES)
 
 
 @dataclass(frozen=True)
@@ -130,6 +131,70 @@ def _features_at(enriched: pd.DataFrame, pos: int, candle_minutes: int = 5):
     )
 
 
+def _fresh_cross_candidate(pos: int, side: int, signs, dates) -> bool:
+    for age in range(3):
+        at = pos - age
+        if at <= 0:
+            continue
+        before, after = signs[at - 1], signs[at]
+        crossed = (before <= 0 and after > 0) if side > 0 else (before >= 0 and after < 0)
+        if crossed and dates[at] == dates[pos]:
+            return True
+    return False
+
+
+def _candidate_context(enriched: pd.DataFrame):
+    """Cheap necessary-condition masks; the live strategy modules remain final authority."""
+    index = enriched.index
+    dates = np.asarray([stamp.date() for stamp in index], dtype=object)
+    diff = (enriched["ema9"] - enriched["ema21"]).to_numpy(dtype=float)
+    signs = np.sign(diff)
+    high = enriched["high"].to_numpy(dtype=float)
+    low = enriched["low"].to_numpy(dtype=float)
+    close = enriched["close"].to_numpy(dtype=float)
+    donchian_high = pd.Series(high).rolling(12, min_periods=12).max().shift(1).to_numpy()
+    donchian_low = pd.Series(low).rolling(12, min_periods=12).min().shift(1).to_numpy()
+    morning_high = pd.Series(high).rolling(20, min_periods=20).max().shift(1).to_numpy()
+    morning_low = pd.Series(low).rolling(20, min_periods=20).min().shift(1).to_numpy()
+    opening_ranges = {}
+    for day, group in enriched.groupby(dates, sort=True):
+        if len(group) < 4:
+            continue
+        first_three = group.iloc[:3]
+        observed = tuple(stamp.hour * 60 + stamp.minute for stamp in first_three.index)
+        if observed == (555, 560, 565):
+            opening_ranges[day] = (
+                float(first_three["high"].max()), float(first_three["low"].min())
+            )
+    return dates, signs, donchian_high, donchian_low, morning_high, morning_low, opening_ranges, close
+
+
+def _candidate_engines(pos: int, features: Features, context) -> set[str]:
+    dates, signs, dh, dl, mh, ml, opening_ranges, close = context
+    day = dates[pos]
+    candidates = set()
+    if (_fresh_cross_candidate(pos, 1, signs, dates)
+            or _fresh_cross_candidate(pos, -1, signs, dates)):
+        candidates.update(("A", "HYBRID"))
+    if pos >= 12 and (
+        (np.isfinite(dh[pos]) and close[pos] > dh[pos])
+        or (np.isfinite(dl[pos]) and close[pos] < dl[pos])
+    ):
+        candidates.add("D")
+    opening_range = opening_ranges.get(day)
+    if opening_range is not None and (
+        close[pos] > opening_range[0] or close[pos] < opening_range[1]
+    ):
+        candidates.add("G")
+    if (time(9, 45) <= features.bar_end.time() <= time(11, 0)
+            and pos >= 20 and (
+                (np.isfinite(mh[pos]) and close[pos] > mh[pos])
+                or (np.isfinite(ml[pos]) and close[pos] < ml[pos])
+            )):
+        candidates.add("MORNING_V1")
+    return candidates
+
+
 def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
                   info: SymbolInfo, engine_id: str, config: ReplayConfig) -> dict | None:
     entry_pos = signal_pos + 1
@@ -210,7 +275,8 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
 
 
 def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
-                  engine_ids=None, config: ReplayConfig = ReplayConfig()) -> list[dict]:
+                  engine_ids=None, config: ReplayConfig = ReplayConfig(),
+                  prefilter: bool = True) -> list[dict]:
     """Replay each engine causally over one symbol's completed 5m OHLCV history."""
     frame = _validate_frame(raw_frame)
     if (config.max_bars < 1 or config.stop_atr <= 0 or config.target_r <= 0
@@ -221,6 +287,7 @@ def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
     if unknown:
         raise ValueError(f"unknown engine IDs: {sorted(unknown)}")
     enriched = _add_replay_features(frame)
+    candidate_context = _candidate_context(enriched) if prefilter else None
     trades = []
     one_per_day = {"G", "MORNING_V1"}
     signaled_days = {engine_id: set() for engine_id in selected}
@@ -230,12 +297,18 @@ def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
             continue
         if not (time(9, 20) <= features.bar_end.time() <= time(15, 0)):
             continue
-        history = enriched.iloc[:pos + 1]
         signal_day = frame.index[pos].date()
+        candidates = _candidate_engines(pos, features, candidate_context) if prefilter else set(selected)
+        history = None
         for engine_id in selected:
             if engine_id in one_per_day and signal_day in signaled_days[engine_id]:
                 continue
             strategy = REPLAY_ENGINES[engine_id]
+            if (prefilter and strategy is _ORIGINAL_REPLAY_ENGINES.get(engine_id)
+                    and engine_id not in candidates):
+                continue
+            if history is None:
+                history = enriched.iloc[:pos + 1]
             signal, _reason = strategy.evaluate(info, history, features, Ctx())
             if signal is None:
                 continue
