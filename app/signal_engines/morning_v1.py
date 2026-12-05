@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from datetime import time
 import pandas as pd
 
 from ..common import Ctx, Signal, SymbolInfo
@@ -17,7 +18,7 @@ LOOKBACK = 20
 def evaluate(info: SymbolInfo, df: pd.DataFrame, f: Features, ctx: Ctx | None = None):
     if not isinstance(df.index, pd.DatetimeIndex) or len(df) < LOOKBACK + 2:
         return None, "insufficient_history"
-    if not (pd.Timestamp("09:45").time() <= f.bar_end.time() <= pd.Timestamp("11:00").time()):
+    if not (time(9, 45) <= f.bar_end.time() <= time(11, 0)):
         return None, "time_window"
     if not math.isfinite(f.atr) or f.atr <= 0 or f.volume <= 0:
         return None, "invalid_atr_or_volume"
