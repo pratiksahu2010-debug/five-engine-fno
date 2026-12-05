@@ -312,7 +312,7 @@ class Engine:
                 log.exception("could not subscribe selected option quote for %s", sig.symbol)
         details = {
             "engine_id": sig.module,
-            "engine_version": "1.0.0",
+            "engine_version": getattr(MODULES.get(sig.module), "ENGINE_VERSION", "1.0.0"),
             "trigger": sig.trigger,
             "reasons": list(sig.reasons),
             "indicator_snapshot": dict(getattr(sig, "indicator_snapshot", {}) or {}),
@@ -648,7 +648,9 @@ class Engine:
                 "configured": len(getattr(self.uni, "configured_symbols", []) or []) if self.uni else 0,
                 "validated": len(self.uni.normal) if self.uni else 0,
             },
-            "engines": {key: {"enabled": ENGINE_ENABLED.get(key, False), "version": "1.0.0"} for key in MODULES},
+            "engines": {key: {"enabled": ENGINE_ENABLED.get(key, False),
+                              "version": getattr(module, "ENGINE_VERSION", "1.0.0")}
+                        for key, module in MODULES.items()},
             "diagnostics": self.diag,
         }
 
