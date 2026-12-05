@@ -23,7 +23,7 @@ A signal-only NSE F&O bot that reuses the working application infrastructure fro
 | Morning V1 | Fresh prior 20-bar breakout, signal close 09:45–11:00 | RVOL20 >1.5, ADX >28, completed 15m EMA20 bias, conviction candle, extension ≤0.75 ATR |
 | Hybrid | Fresh EMA9/21 cross, 10:00–14:00 IST | ADX ≥30, bounded RSI/ATR/EMA gap, VWAP and DI; PUT tier A/B retained |
 
-Each engine has its own enable flag and evaluates the same completed-candle feature snapshot independently. A rejection from one engine cannot suppress another engine. Strategy version and indicator snapshot are stored with each signal. The runtime is signal-only: **no order placement, modification, or cancellation code is enabled**.
+Each engine has its own enable flag and evaluates the same completed-candle feature snapshot independently. All five flags default to `0`; enable an engine explicitly only after its chronological replay and holdout review are accepted. A rejection from one engine cannot suppress another engine. Strategy version and indicator snapshot are stored with each signal. The runtime is signal-only: **no order placement, modification, or cancellation code is enabled**.
 
 Implementation lives in `app/signal_engines/`; focused engine tests live in `tests/`. The scanner/orchestration path is in `app/engine.py`. Shared infrastructure is copied from the legacy source rather than redesigned.
 
