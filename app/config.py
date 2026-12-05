@@ -66,7 +66,12 @@ TRAINING_COST_R = max(0.0, _f("TRAINING_COST_R", 0.0))  # configured round-trip 
 ENTRY_TRAINING_ENABLED = _b("ENTRY_TRAINING_ENABLED", "1")  # multi-session entry-quality research; never gates signals
 
 # The production bot runs the Normal signal module only.
-ENABLE_NORMAL = _b("ENABLE_NORMAL", "1")
+ENABLE_NORMAL = _b("ENABLE_NORMAL", "0")  # legacy config compatibility only
+ENABLE_ENGINE_A = _b("ENABLE_ENGINE_A", "1")
+ENABLE_ENGINE_D = _b("ENABLE_ENGINE_D", "1")
+ENABLE_ENGINE_G = _b("ENABLE_ENGINE_G", "1")
+ENABLE_MORNING_V1 = _b("ENABLE_MORNING_V1", "1")
+ENABLE_HYBRID = _b("ENABLE_HYBRID", "1")
 
 
 # --------------------------------------------------------------------------- #
