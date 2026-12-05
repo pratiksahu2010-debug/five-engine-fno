@@ -5,6 +5,7 @@ These are research-only findings from the 144-stock historical underlying-candle
 ## Module reports
 
 - [Engine A — EMA crossover](ENGINE_A_MODULE_RESEARCH_2026-12-05.md): carry a filtered SHORT candidate; current LONG side fails.
+- [Engine A — stop-loss diagnosis](ENGINE_A_STOP_LOSS_DIAGNOSIS_2026-12-05.md): LONG losses show weak follow-through; wider stops reduce SL frequency but do not repair expectancy.
 - [Engine D — Donchian breakout](ENGINE_D_MODULE_RESEARCH_2026-12-05.md): carry a tighter SHORT candidate; LONG remains marginal.
 - [Engine G — opening-range breakout](ENGINE_G_MODULE_RESEARCH_2026-12-05.md): two provisional time/direction gates; holdout uncertainty remains high.
 - [Morning V1](ENGINE_MORNING_V1_MODULE_RESEARCH_2026-12-05.md): sample too small to optimise responsibly.
