@@ -32,7 +32,8 @@ Implementation lives in `app/signal_engines/`; focused engine tests live in `tes
 - The focused tests cover fresh-cross timing, Donchian freshness, opening-range completion, Morning V1 breakout conditions, and Hybrid tier behavior.
 - A GitHub Actions workflow compiles the app and runs pytest on push/PR.
 - A causal five-engine replay harness is available in `app/replay.py`; run it with `scripts/replay_csv.py`. See [Historical replay guide](docs/HISTORICAL_REPLAY.md) for CSV format and the baseline assumptions.
-- Historical replay on real symbol data and out-of-sample performance validation are still required before enabling alerts in a live deployment.
+- A 144-stock, 60-session baseline replay has been completed. See [the 5 December 2026 results](docs/research/FIVE_ENGINE_144_STOCK_REPLAY_2026-12-05.md). These are underlying-price gross-R results only; option-premium and index validation remain outstanding.
+- All five engine flags remain disabled by default; do not enable them until further out-of-sample and option-premium validation is accepted.
 - Underlying OHLCV results are not option-premium P&L; that requires historical option-contract candles and realistic fills/costs.
 
 ## Safety and deployment policy
