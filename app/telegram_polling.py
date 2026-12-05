@@ -302,7 +302,7 @@ class TelegramPoller:
 
         if command in ("/start", "/help"):
             self._reply(
-                "<b>Normal NSE F&amp;O Signal Bot</b>\n"
+                "<b>Five Engine NSE F&amp;O Signal Bot</b>\n"
                 "/status · /signals · /stats\n"
                 "/relabel <id> <GOOD|BAD|LATE|FAKE|SKIP>\n"
                 "/train · /daytrain [status|report|on|off] · /proposals · /approve <id> · /rollback <id>\n"
@@ -314,9 +314,13 @@ class TelegramPoller:
             upstox = self.engine.client.diagnostics() if hasattr(self.engine.client, "diagnostics") else {}
             feed = getattr(self.engine, "market_stream", None)
             feed_ok = bool(feed and feed.diagnostics().get("connected"))
+            universe = status.get("universe") or {}
+            engines = status.get("engines") or {}
+            enabled = ", ".join(key for key, value in engines.items() if value.get("enabled")) or "none"
             self._reply(
                 f"<b>Bot:</b> {'PAUSED' if getattr(self.engine, 'paused', False) else 'RUNNING'}\n"
-                f"<b>Symbols:</b> {status.get('symbols', status.get('universe_size', 'n/a'))}\n"
+                f"<b>Validated symbols:</b> {universe.get('validated', 'n/a')}/{universe.get('configured', 'n/a')}\n"
+                f"<b>Engines:</b> {enabled}\n"
                 f"<b>Upstox auth failed:</b> {upstox.get('auth_failed', 'n/a')}\n"
                 f"<b>Market feed:</b> {'connected' if feed_ok else 'not connected'}")
         elif command == "/signals":
