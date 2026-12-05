@@ -31,7 +31,7 @@ def evaluate(info: SymbolInfo, df: pd.DataFrame, f: Features, ctx: Ctx | None = 
         return None, "morning_features_unavailable"
     if not math.isfinite(rvol20) or rvol20 <= 1.5:
         return None, "rvol20_min"
-    if f.adx <= 28:
+    if not math.isfinite(f.adx) or f.adx <= 28:
         return None, "adx_min"
     if bias15 not in (-1, 1):
         return None, "completed_15m_bias"
