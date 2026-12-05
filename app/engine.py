@@ -25,7 +25,8 @@ from .config import (
 )
 from .indicators import add_indicators, compute_features
 from .market_stream import UpstoxMarketStream
-from .options import initial_option_tracking, snapshot_metrics, validate_option_liquidity
+from .options import (initial_option_tracking, snapshot_metrics, validate_option_liquidity,
+                     stream_quote_snapshot, update_option_tracking)
 from .scanner_lease import ScannerLease
 from .signal_engines import ema_cross, donchian, opening_range, morning_v1, hybrid
 from .telegram import format_signal, send
@@ -271,18 +272,24 @@ class Engine:
         }
         text = format_signal(sig)
         details["telegram_text"] = text
+        if OPTION_PREMIUM_TRACKING:
+            option_tracking = initial_option_tracking(
+                sig.option.get("_key", ""), sig.option,
+                config.OPTION_MAX_QUOTE_AGE_SEC,
+                config.OPTION_EST_ROUND_TRIP_FEE_PCT,
+                config.OPTION_EST_SLIPPAGE_BPS_PER_SIDE,
+            )
+        else:
+            option_tracking = {"instrument_key": sig.option.get("_key", ""), "tracking_status": "DISABLED"}
+        option_tracking["selection_status"] = sig.option.get("selection_status")
+        option_tracking["atm_reference"] = sig.option.get("atm_reference")
         row = {
             "module": sig.module, "symbol": sig.symbol, "side": sig.side,
             "bar_ts": sig.bar_ts.to_pydatetime() if hasattr(sig.bar_ts, "to_pydatetime") else sig.bar_ts,
             "trade_day": now.date(), "entry": sig.entry, "sl": sig.sl,
             "tp1": sig.tp1, "tp2": sig.tp2, "score": sig.score,
             "trig": sig.trigger, "details": details,
-            "option_tracking": initial_option_tracking(
-                sig.option.get("_key", ""), sig.option,
-                config.OPTION_MAX_QUOTE_AGE_SEC,
-                config.OPTION_EST_ROUND_TRIP_FEE_PCT,
-                config.OPTION_EST_SLIPPAGE_BPS_PER_SIDE,
-            ),
+            "option_tracking": option_tracking,
         }
         try:
             signal_id = self.store.add_signal(row)
@@ -308,6 +315,7 @@ class Engine:
         except Exception:
             log.exception("could not read open signals for %s/%s", module, symbol)
             return
+        self._track_option_quotes(rows, diag)
         for row in rows:
             status, rr = simulate(row, frame, time(15, 15))
             try:
@@ -320,6 +328,66 @@ class Engine:
             except Exception:
                 diag["rejects"]["outcome_tracking_error"] += 1
                 log.exception("outcome tracking write failed for signal id=%s", row.get("id"))
+
+    def _track_option_quotes(self, rows: list[dict], diag: dict):
+        """Update option-premium MFE/MAE from fresh quotes; never gate signals."""
+        if not OPTION_PREMIUM_TRACKING or not rows:
+            return
+        keyed = []
+        for row in rows:
+            tracking = row.get("option_tracking") or {}
+            if isinstance(tracking, str):
+                try:
+                    import json
+                    tracking = json.loads(tracking)
+                except Exception:
+                    tracking = {}
+            key = tracking.get("instrument_key")
+            if key:
+                keyed.append((row, key, tracking))
+        if not keyed:
+            return
+        snapshots = {}
+        if self.market_stream is not None:
+            for _row, key, _tracking in keyed:
+                try:
+                    raw = stream_quote_snapshot(self.market_stream.quote(key))
+                    if raw:
+                        snapshots[key] = raw
+                except Exception:
+                    log.debug("stream option quote unavailable for %s", key)
+        rest_keys = []
+        for _row, key, _tracking in keyed:
+            raw = snapshots.get(key)
+            metrics = snapshot_metrics(raw) if raw else {}
+            age = metrics.get("quote_age_sec")
+            if age is None or age > config.OPTION_MAX_QUOTE_AGE_SEC:
+                if key not in rest_keys:
+                    rest_keys.append(key)
+        if rest_keys:
+            try:
+                rest = self.client.full_quotes(rest_keys) or {}
+                for key in rest_keys:
+                    raw = rest.get(key)
+                    if raw is None:
+                        raw = next((value for value in rest.values()
+                                    if isinstance(value, dict)
+                                    and value.get("instrument_token") == key), None)
+                    if raw is not None:
+                        snapshots[key] = raw
+            except Exception as exc:
+                log.warning("option premium tracking REST fallback failed: %s", type(exc).__name__)
+        for row, key, old in keyed:
+            raw = snapshots.get(key)
+            if raw is None:
+                continue
+            updated = update_option_tracking(old, snapshot_metrics(raw), config.OPTION_MAX_QUOTE_AGE_SEC)
+            if updated != old:
+                try:
+                    self.store.update_option_tracking(row["id"], updated)
+                except Exception:
+                    diag["rejects"]["option_tracking_storage_error"] += 1
+                    log.exception("could not persist option premium metrics for signal id=%s", row.get("id"))
 
     def _deliver_pending(self, diag: dict):
         try:
