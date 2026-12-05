@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import time
 
 import numpy as np
@@ -324,6 +324,15 @@ def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
             trade = _simulate_one(signal, frame, pos, info, engine_id, config)
             if trade is not None:
                 trades.append(trade)
+            if (include_morning_native and engine_id == "MORNING_V1"
+                    and not config.morning_native):
+                native = _simulate_one(
+                    signal, frame, pos, info, engine_id,
+                    replace(config, morning_native=True),
+                )
+                if native is not None:
+                    native["engine"] = "MORNING_V1_NATIVE"
+                    trades.append(native)
     return sorted(trades, key=lambda item: (item["signal_bar_ts"], item["engine"], item["symbol"]))
 
 
