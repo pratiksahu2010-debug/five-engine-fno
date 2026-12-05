@@ -503,6 +503,17 @@ class Engine:
                 diag["evaluate_seconds"] = round(_time.monotonic() - evaluate_started, 3)
                 diag["duration_seconds"] = round(_time.monotonic() - started, 3)
                 output[module_id] = diag
+            if config.ENTRY_TRAINING_ENABLED:
+                try:
+                    from .entry_training import observe_completed_bars
+                    training_data = {symbol: frame for symbol, (frame, _features) in prepared.items()}
+                    training_updates = observe_completed_bars(
+                        self.store, now.date(), training_data, through_ts=expected,
+                    )
+                    log.info("entry-training observations updated=%s", training_updates)
+                except Exception:
+                    # Research observation is best-effort and never blocks live signal dispatch.
+                    log.exception("entry-training observation failed; live engine cycle remains valid")
             self._deliver_pending({"rejects": __import__("collections").Counter()})
             self.last_cycle_result = {
                 module: {key: value for key, value in diag.items()
