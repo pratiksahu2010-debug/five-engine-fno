@@ -435,7 +435,7 @@ class Engine:
         try:
             self.scanner_lease.start_heartbeat()
             if not force and (now.weekday() >= 5 or now.time() < time(7, 30)
-                              or now.time() > time(15, 20)):
+                              or floor5(now).time() > time(15, 20)):
                 return {"session": {"scope": "idle", "signals": 0}}
             self.ensure_universe(now)
             if self.uni is None or not getattr(self.uni, "ready", True):
