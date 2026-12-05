@@ -213,7 +213,7 @@ class Engine:
             return None
         atm = candidates[0]
         quotes = {}
-        if config.OPTION_MARKET_SNAPSHOT:
+        if config.OPTION_MARKET_SNAPSHOT or config.OPTION_LIQUIDITY_CHECKS or OPTION_PREMIUM_TRACKING:
             try:
                 quotes = self.client.full_quotes([item.key for item in candidates]) or {}
             except Exception as exc:
