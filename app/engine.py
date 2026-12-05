@@ -470,11 +470,6 @@ class Engine:
                     diag["scope"] = "disabled"
                     output[module_id] = diag
                     continue
-                if self.paused and not force:
-                    diag["scope"] = "paused"
-                    diag["rejects"]["paused"] += len(prepared)
-                    output[module_id] = diag
-                    continue
                 try:
                     open_rows = self.store.open_signals(now.date(), module_id)
                 except Exception:
@@ -501,6 +496,10 @@ class Engine:
                     if self.scanner_lease.lost:
                         diag["rejects"]["scanner_lease_lost"] += 1
                         break
+                    if self.paused and not force:
+                        diag["scope"] = "paused"
+                        diag["rejects"]["paused"] += 1
+                        continue
                     if module_id in ONE_PER_SYMBOL_PER_DAY and symbol in signaled_symbols:
                         diag["rejects"]["one_per_symbol_per_day"] += 1
                         continue
