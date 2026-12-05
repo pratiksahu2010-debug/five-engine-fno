@@ -115,6 +115,7 @@ class Engine:
         self._stream_keys_dirty = False
         self._last_outbox_poll_at = None
         self._prewarmed_day = None
+        self._prewarm_retry_at = None
 
     def ensure_universe(self, now: datetime):
         today = now.strftime("%Y-%m-%d")
@@ -152,8 +153,15 @@ class Engine:
             return
         if self._prewarmed_day == now.date():
             return
-        self.ensure_universe(now)
+        if self._prewarm_retry_at is not None and now < self._prewarm_retry_at:
+            return
+        try:
+            self.ensure_universe(now)
+        except Exception:
+            self._prewarm_retry_at = now + timedelta(minutes=5)
+            raise
         if self.uni is None or not getattr(self.uni, "ready", True):
+            self._prewarm_retry_at = now + timedelta(minutes=5)
             return
         states = [state for state in self.states.values() if state.warm_day != now.date()]
         started = _time.monotonic()
@@ -168,6 +176,7 @@ class Engine:
                     state.warm_retry_at = now + timedelta(minutes=5)
                     log.warning("prewarm failed for %s: %s", state.info.symbol, type(exc).__name__)
         self._prewarmed_day = now.date()
+        self._prewarm_retry_at = None
         warmed = sum(state.warm_day == now.date() for state in self.states.values())
         log.info("prewarm complete: warmed=%d/%d duration=%.2fs",
                  warmed, len(self.states), _time.monotonic() - started)
