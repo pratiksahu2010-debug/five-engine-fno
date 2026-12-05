@@ -46,3 +46,10 @@ def test_d_requires_relative_volume():
     f.rvol = 1.2
     sig, reason = evaluate(info, df, f, Ctx())
     assert sig is None and reason == "rvol_min"
+
+
+def test_d_fails_closed_when_confirmation_indicators_are_missing():
+    df, f, info = case(-1)
+    f.adx = float("nan")
+    sig, reason = evaluate(info, df, f, Ctx())
+    assert sig is None and reason == "invalid_confirmation_data"
