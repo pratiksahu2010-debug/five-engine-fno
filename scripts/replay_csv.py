@@ -32,7 +32,11 @@ def main():
     parser.add_argument("--engines", default="A,D,G,MORNING_V1,HYBRID")
     parser.add_argument(
         "--morning-native", action="store_true",
-        help="Replay Morning V1 with its separate 2.5 ATR stop and no fixed target",
+        help="Replay only Morning V1 with its separate 2.5 ATR stop and no fixed target",
+    )
+    parser.add_argument(
+        "--include-morning-native", action="store_true",
+        help="Include baseline and native-stop Morning V1 variants in one pass",
     )
     parser.add_argument("--trades-out", default="replay_trades.csv")
     args = parser.parse_args()
@@ -51,7 +55,11 @@ def main():
         symbol=args.symbol.upper(), key=args.instrument_key, module="fno",
         tick=args.tick,
     )
-    trades = replay_symbol(info, data, engine_ids=engines, config=ReplayConfig(morning_native=args.morning_native))
+    trades = replay_symbol(
+        info, data, engine_ids=engines,
+        config=ReplayConfig(morning_native=args.morning_native),
+        include_morning_native=args.include_morning_native,
+    )
     summary = summarize_replay(trades)
     pd.DataFrame(trades).to_csv(args.trades_out, index=False)
     print(json.dumps({
