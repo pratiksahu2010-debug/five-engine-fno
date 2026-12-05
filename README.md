@@ -1,32 +1,41 @@
 # Five Engine F&O Signal Bot
 
-A signal-only NSE F&O bot using the existing application architecture from [nse_upstox_signal_bot](https://github.com/pratiksahu2010-debug/nse_upstox_signal_bot), with five newly designed independent signal engines: A, D, G, Morning V1, and Hybrid.
+A signal-only NSE F&O bot that reuses the working application infrastructure from [nse_upstox_signal_bot](https://github.com/pratiksahu2010-debug/nse_upstox_signal_bot) and replaces its Normal-only signal path with five independent engines.
 
-**This is not a new broker/infrastructure design.** Reuse the existing Upstox, WebSocket, scheduler, Neon, Telegram polling, option-resolution, tracking, FastAPI, Render, and test architecture. Replace the old Normal-only strategy path with the five independent engines.
+## Runtime architecture
 
-## Actual data path
+- **Upstox REST** supplies instrument-master data and completed 5-minute OHLCV candles.
+- **Upstox Market Data Feed V3 WebSocket** is supplementary for quotes and feed health; it never triggers signals.
+- **Neon PostgreSQL** stores signal deduplication, notification outbox, feedback, and outcomes.
+- **Telegram Bot API getUpdates polling**; no webhook.
+- **FastAPI + Gunicorn/Uvicorn** on Render, one application worker because scheduler and polling run in-process.
+- Existing rate limiting, warm-up history, fixed validated 150-underlying universe, option contract resolution, MFE/MAE tracking, and status/readiness endpoints are retained.
 
-- Upstox REST supplies instrument-master data and completed 5-minute OHLCV candles.
-- Upstox Market Data Feed V3 WebSocket supplies supplementary quote and feed-health data. It does not trigger signals.
-- Neon PostgreSQL stores signals, engine state, notification state, and outcomes.
-- Telegram Bot API uses getUpdates long polling; no webhook.
-- FastAPI + Gunicorn/Uvicorn runs on Render using one application worker.
+**No Dhan failover is used or planned.** Do not add Dhan credentials, adapters, or a provider failover layer.
 
-**No Dhan failover is used or planned.** Do not add Dhan credentials, adapters, or failover logic.
+## Five independent signal engines
 
-## Engines
+| Engine | Setup | Main confirmation |
+|---|---|---|
+| A | Fresh EMA9/21 cross in the last 3 completed 5m bars | VWAP, RSI 52–68 / 32–48, ADX ≥20, directional DI |
+| D | Fresh 12-bar Donchian breakout | EMA/VWAP alignment, RSI >55 / <45, ADX >18, RVOL ≥1.5 |
+| G | Break of the first three completed 5m bars (09:15–09:30 IST) | EMA/VWAP alignment, directional RSI, ADX ≥20, directional DI |
+| Morning V1 | Fresh prior 20-bar breakout, signal close 09:45–11:00 | RVOL20 >1.5, ADX >28, completed 15m EMA20 bias, conviction candle, extension ≤0.75 ATR |
+| Hybrid | Fresh EMA9/21 cross, 10:00–14:00 IST | ADX ≥30, bounded RSI/ATR/EMA gap, VWAP and DI; PUT tier A/B retained |
 
-- A — EMA crossover
-- D — Donchian breakout
-- G — Opening-range breakout
-- Morning V1 — morning trend breakout
-- Hybrid — EMA/VWAP/ADX research setup
+Each engine has its own enable flag and evaluates the same completed-candle feature snapshot independently. A rejection from one engine cannot suppress another engine. Strategy version and indicator snapshot are stored with each signal. The runtime is signal-only: **no order placement, modification, or cancellation code is enabled**.
 
-See [the architecture and reuse map](docs/FIVE_ENGINE_ARCHITECTURE.md) for the detailed source-to-target module mapping, rules, validation, and implementation order.
+Implementation lives in `app/signal_engines/`; focused engine tests live in `tests/`. The scanner/orchestration path is in `app/engine.py`. Shared infrastructure is copied from the legacy source rather than redesigned.
+
+## Validation status
+
+- The focused tests cover fresh-cross timing, Donchian freshness, opening-range completion, Morning V1 breakout conditions, and Hybrid tier behavior.
+- A GitHub Actions workflow compiles the app and runs pytest on push/PR.
+- Historical replay and out-of-sample performance validation are still required before enabling alerts in a live deployment.
+- Underlying OHLCV results are not option-premium P&L; that requires historical option-contract candles and realistic fills/costs.
 
 ## Safety and deployment policy
 
-- Signal-only; no order execution.
 - Never commit API keys, tokens, passwords, or database URLs.
 - Do not deploy, restart Render, or change environment settings without explicit approval.
 - Work directly on the default branch; do not create branches.
