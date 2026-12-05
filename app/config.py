@@ -65,7 +65,7 @@ DRY_RUN = _b("DRY_RUN", "0")                             # 1 = log signals, do n
 TRAINING_COST_R = max(0.0, _f("TRAINING_COST_R", 0.0))  # configured round-trip cost expressed in underlying R
 ENTRY_TRAINING_ENABLED = _b("ENTRY_TRAINING_ENABLED", "1")  # multi-session entry-quality research; never gates signals
 
-# The production bot runs the Normal signal module only.
+# The five-engine bot runs A, D, G, Morning V1 and Hybrid independently.
 ENABLE_NORMAL = _b("ENABLE_NORMAL", "0")  # legacy config compatibility only
 ENABLE_ENGINE_A = _b("ENABLE_ENGINE_A", "1")
 ENABLE_ENGINE_D = _b("ENABLE_ENGINE_D", "1")
