@@ -142,7 +142,9 @@ class Features:
     body_frac: float
     close_pos: float          # 0 = closed on low, 1 = closed on high
     range_atr: float
-def compute_features(df: pd.DataFrame, candle_min: int = 5) -> Optional[Features]:
+def compute_features(
+    df: pd.DataFrame, candle_min: int = 5, rvol_override: Optional[float] = None,
+) -> Optional[Features]:
     """Build features only from a clean, ascending sequence of CLOSED OHLCV bars.
 
     The latest 45 bars feed the rolling indicators and cross/candle metrics. If
@@ -181,6 +183,9 @@ def compute_features(df: pd.DataFrame, candle_min: int = 5) -> Optional[Features
     rng = float(r.high - r.low)
     body = abs(float(r.close - r.open))
     n_cross, age = cross_info(df)
+    rvol = rvol_time_of_day(df) if rvol_override is None else float(rvol_override)
+    if not np.isfinite(rvol):
+        return None
     ts = df.index[-1]
     return Features(
         bar_ts=ts,
@@ -195,7 +200,7 @@ def compute_features(df: pd.DataFrame, candle_min: int = 5) -> Optional[Features
         adx_max10=float(df["adx"].iloc[-10:].max()),
         pdi=float(r.pdi), mdi=float(r.mdi),
         atr=float(r.atr), atr_pct=float(r.atr / r.close * 100),
-        rvol=rvol_time_of_day(df),
+        rvol=float(rvol),
         crosses20=n_cross, cross_age=age,
         body_frac=(body / rng) if rng > 0 else 0.0,
         close_pos=((float(r.close - r.low)) / rng) if rng > 0 else 0.5,
