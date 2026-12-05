@@ -276,7 +276,8 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
 
 def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
                   engine_ids=None, config: ReplayConfig = ReplayConfig(),
-                  prefilter: bool = True) -> list[dict]:
+                  prefilter: bool = True,
+                  include_morning_native: bool = False) -> list[dict]:
     """Replay each engine causally over one symbol's completed 5m OHLCV history."""
     frame = _validate_frame(raw_frame)
     if (config.max_bars < 1 or config.stop_atr <= 0 or config.target_r <= 0
