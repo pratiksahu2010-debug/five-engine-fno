@@ -16,6 +16,7 @@ def case(side=1):
         ema21[-1] = 100.0
         close, vwap, rsi, pdi, mdi, rvol = 100.1, 100.0, 58.0, 30.0, 10.0, 1.2
     else:
+        ema9 = [101.0] * 8
         ema9[-1] = 99.98
         ema21[-1] = 100.0
         close, vwap, rsi, pdi, mdi, rvol = 99.5, 100.0, 42.0, 10.0, 30.0, 0.5
