@@ -115,7 +115,9 @@ def test_replay_mirrors_g_and_morning_one_signal_per_symbol_per_day(monkeypatch)
     monkeypatch.setattr(replay, "add_indicators", lambda frame: frame.copy())
     monkeypatch.setattr(
         replay, "compute_features",
-        lambda history, candle_minutes: SimpleNamespace(atr=1.0),
+        lambda history, candle_minutes: SimpleNamespace(
+            atr=1.0, bar_end=history.index[-1] + pd.Timedelta(minutes=candle_minutes)
+        ),
     )
     monkeypatch.setitem(replay.REPLAY_ENGINES, "G", AlwaysStrategy())
     info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "G", tick=0.05)
