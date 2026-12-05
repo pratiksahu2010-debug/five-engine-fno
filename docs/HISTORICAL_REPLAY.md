@@ -60,7 +60,7 @@ python scripts/replay_csv.py \
 
 The command prints per-engine trade count, win rate, expectancy R, profit factor, maximum drawdown R and net R. It also writes individual trade rows to the requested CSV.
 
-To replay one engine, set for example `--engines A`. To replay a group, use `--engines A,D,G`. For Morning V1's separate native-stop experiment, run `--engines MORNING_V1 --morning-native`; this uses a 2.5 ATR stop and exits at the stop or session close, with no fixed profit target. Compare it separately with the common 1.2 ATR / 1.5R baseline.
+To replay one engine, set for example `--engines A`. To replay a group, use `--engines A,D,G`. For Morning V1's separate native-stop experiment, run `--engines MORNING_V1 --morning-native`; this uses a 2.5 ATR stop and exits at the stop or session close, with no fixed profit target. To produce both Morning V1 variants in one pass alongside the other engines, use `--include-morning-native`; the second result is labeled `MORNING_V1_NATIVE`.
 
 ## Validation sequence
 
