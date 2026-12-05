@@ -8,7 +8,7 @@ import app.signal_engines.morning_v1 as morning
 
 
 def test_morning_v1_uses_fresh_breakout_and_completed_15m_bias(monkeypatch):
-    idx = pd.date_range("2026-11-03 09:15", periods=22, freq="5min", tz="Asia/Kolkata")
+    idx = pd.date_range("2026-11-03 07:55", periods=22, freq="5min", tz="Asia/Kolkata")
     highs = [100.0] * 22
     lows = [98.0] * 22
     closes = [99.0] * 22
