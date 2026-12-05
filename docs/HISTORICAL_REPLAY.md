@@ -35,9 +35,12 @@ The regular-session split is:
 
 This archive contains stock underlyings only; it does not include index candles or historical CE/PE option-premium candles. The archive is kept outside this repository rather than committing the raw market data.
 
-## Latest baseline report
+## Latest reports
 
-The 144-stock baseline replay completed on 2026-12-05. See [Five-engine baseline results](research/144_STOCK_FIVE_ENGINE_BASELINE_2026-12-05.md) for the train/validation split, per-engine metrics, directional breakdown, and limitations. The raw historical archive and replay output bundle are maintained outside GitHub; do not commit raw market data or generated full trade logs to this repository.
+- [Five-engine baseline results](research/144_STOCK_FIVE_ENGINE_BASELINE_2026-12-05.md) — canonical 144-stock baseline, directional performance and uncertainty.
+- [Entry optimisation and holdout audit](research/ENTRY_OPTIMIZATION_HOLDOUT_AUDIT_2026-12-05.md) — training-only filter/entry-delay experiments, one-shot holdout results, replay-parity caveat and option-data blocker.
+
+The raw historical archive and replay output bundle are maintained outside GitHub; do not commit raw market data or generated full trade logs to this repository.
 
 ## CSV format
 
