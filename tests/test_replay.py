@@ -136,3 +136,23 @@ def test_replay_mirrors_g_and_morning_one_signal_per_symbol_per_day(monkeypatch)
     assert {pd.Timestamp(row["signal_bar_ts"]).date() for row in trades} == {
         day_one[-1].date(), day_two[-1].date()
     }
+
+
+def test_morning_native_replay_uses_2_5_atr_stop_without_fixed_target(monkeypatch):
+    strategy = OneShotStrategy()
+    patch_replay(monkeypatch, strategy)
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "G", tick=0.05)
+    frame = fixture_frame()
+    frame.iloc[45, frame.columns.get_loc("low")] = 97.0
+
+    trades = replay.replay_symbol(
+        info, frame, engine_ids=["MORNING_V1"],
+        config=replay.ReplayConfig(morning_native=True),
+    )
+
+    assert len(trades) == 1
+    trade = trades[0]
+    assert trade["stop"] == 98.0
+    assert trade["target"] is None
+    assert trade["exit_reason"] == "SL"
+    assert trade["gross_r"] == -1.0
