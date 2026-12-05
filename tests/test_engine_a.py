@@ -26,7 +26,7 @@ def make_case(side=1, age=0):
         open=100.0, high=102.0, low=99.0, close=101.0 if side > 0 else 99.0,
         volume=1000.0, ema9=ema9[-1], ema21=ema21[-1], ema21_slope=0.2 * side,
         vwap=100.0, rsi=60.0 if side > 0 else 40.0, rsi_prev=50.0,
-        adx=25.0, adx_prev2=22.0, adx_max10=28.0,
+        adx=30.0, adx_prev2=27.0, adx_max10=32.0,
         pdi=30.0 if side > 0 else 10.0, mdi=10.0 if side > 0 else 30.0,
         atr=1.0, atr_pct=0.99, rvol=1.6, crosses20=1, cross_age=age,
         body_frac=0.6, close_pos=0.8 if side > 0 else 0.2, range_atr=3.0,
@@ -64,6 +64,22 @@ def test_a_rejects_wrong_rsi_and_di():
     assert signal is None
     assert reason == "rsi_direction"
 
+
+
+def test_a_rejects_long_when_adx_below_30():
+    df, f, info = make_case(1, 0)
+    f.adx = 29.9
+    signal, reason = evaluate(info, df, f, Ctx())
+    assert signal is None
+    assert reason == "long_adx_min_30"
+
+
+def test_a_rejects_long_when_close_is_not_in_upper_20_percent():
+    df, f, info = make_case(1, 0)
+    f.close_pos = 0.79
+    signal, reason = evaluate(info, df, f, Ctx())
+    assert signal is None
+    assert reason == "long_close_position"
 
 def test_a_fails_closed_when_directional_indicators_are_missing():
     df, f, info = make_case(1, 0)
