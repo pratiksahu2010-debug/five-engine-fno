@@ -25,12 +25,12 @@ from .config import (
 )
 from .indicators import add_indicators, compute_features
 from .market_stream import UpstoxMarketStream
-from .options import initial_option_tracking
+from .options import initial_option_tracking, snapshot_metrics, validate_option_liquidity
 from .scanner_lease import ScannerLease
 from .signal_engines import ema_cross, donchian, opening_range, morning_v1, hybrid
 from .telegram import format_signal, send
 from .tracker import measure_excursions, measure_target_times, simulate
-from .universe import Universe, build_universe, pick_option
+from .universe import Universe, build_universe, nearby_options
 
 log = logging.getLogger("engine")
 OHLCV = ["open", "high", "low", "close", "volume"]
@@ -205,14 +205,55 @@ class Engine:
         if not self.uni or not sig.info:
             return None
         underlying = sig.info.underlying or sig.info.symbol
-        rec = pick_option(self.uni, underlying, sig.entry, sig.side, now, sig.info.is_index)
-        if rec is None:
+        candidates = nearby_options(
+            self.uni, underlying, sig.entry, sig.side, now, candidate_count=5,
+        )
+        if not candidates:
             return None
+        atm = candidates[0]
+        quotes = {}
+        if config.OPTION_MARKET_SNAPSHOT:
+            try:
+                quotes = self.client.full_quotes([item.key for item in candidates]) or {}
+            except Exception as exc:
+                log.warning("option quote batch failed for %s: %s", sig.symbol, type(exc).__name__)
+        valid = []
+        metrics_by_key = {}
+        for candidate in candidates:
+            raw = quotes.get(candidate.key)
+            if raw is None:
+                raw = next((value for value in quotes.values()
+                            if isinstance(value, dict)
+                            and value.get("instrument_token") == candidate.key), None)
+            metrics = snapshot_metrics(raw) if isinstance(raw, dict) else {}
+            metrics_by_key[candidate.key] = metrics
+            ok, _reason = validate_option_liquidity(
+                metrics, config.OPTION_MIN_VOLUME, config.OPTION_MIN_OI,
+                config.OPTION_MAX_SPREAD_PCT, config.OPTION_MAX_QUOTE_AGE_SEC,
+            )
+            if ok:
+                valid.append((
+                    float(metrics.get("spread_pct", 999.0)),
+                    -int(metrics.get("volume") or 0),
+                    -int(metrics.get("oi") or 0),
+                    abs(float(candidate.strike) - float(sig.entry)),
+                    candidate,
+                ))
+        if valid:
+            selected = min(valid, key=lambda item: item[:4])[4]
+            status = "LIQUIDITY_VERIFIED"
+        else:
+            if config.OPTION_LIQUIDITY_CHECKS:
+                return None
+            selected = atm
+            status = "ATM_FALLBACK_UNVERIFIED"
+        metrics = metrics_by_key.get(selected.key, {})
         return {
-            "tsym": rec.tsym, "lot": rec.lot, "strike": rec.strike,
-            "expiry": rec.expiry.isoformat(), "_key": rec.key, "ltp": None,
-            "selection_status": "ATM_FALLBACK_UNVERIFIED",
+            "tsym": selected.tsym, "lot": selected.lot, "strike": selected.strike,
+            "expiry": selected.expiry.isoformat(), "_key": selected.key,
+            "selection_status": status,
             "atm_reference": "FUTURES_PROXY" if sig.info.is_index else "CASH_SPOT",
+            **metrics,
         }
 
     def _persist_and_notify(self, sig: Signal, now: datetime, diag: dict) -> bool:
@@ -236,7 +277,12 @@ class Engine:
             "trade_day": now.date(), "entry": sig.entry, "sl": sig.sl,
             "tp1": sig.tp1, "tp2": sig.tp2, "score": sig.score,
             "trig": sig.trigger, "details": details,
-            "option_tracking": initial_option_tracking(sig.option.get("_key", ""), {}, 20),
+            "option_tracking": initial_option_tracking(
+                sig.option.get("_key", ""), sig.option,
+                config.OPTION_MAX_QUOTE_AGE_SEC,
+                config.OPTION_EST_ROUND_TRIP_FEE_PCT,
+                config.OPTION_EST_SLIPPAGE_BPS_PER_SIDE,
+            ),
         }
         try:
             signal_id = self.store.add_signal(row)
@@ -358,6 +404,9 @@ class Engine:
                     cooldown = ENGINE_COOLDOWN_BARS.get(module_id, 0)
                     if cooldown and _cooldown_active(features.bar_ts, self.store.last_signal_ts(module_id, symbol), cooldown):
                         diag["rejects"]["cooldown"] += 1
+                        continue
+                    if not force and not (time(9, 20) <= features.bar_end.time() <= time(15, 0)):
+                        diag["rejects"]["entry_window_closed"] += 1
                         continue
                     try:
                         signal, reason = strategy.evaluate(state.info, frame, features, Ctx(ignore_time=force))
