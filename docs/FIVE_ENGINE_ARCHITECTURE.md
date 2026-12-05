@@ -1,155 +1,177 @@
 # Five-Engine F&O Bot — Architecture Blueprint
 
-## 1. Mission and safety boundary
+## 1. Objective
 
-Build a modular NSE F&O research and signal platform with five independent engines:
-- A — EMA crossover
-- D — Donchian breakout
-- G — Opening-range breakout
-- Morning V1 — morning trend breakout
-- Hybrid — EMA/VWAP/ADX setup
+Port the working application architecture from `pratiksahu2010-debug/nse_upstox_signal_bot` into this repository. Preserve its existing operational design and infrastructure. The new work is primarily the design, implementation, and validation of five independent signal engines:
 
-The application is signal-only. It must never submit, modify, or cancel broker orders. Historical replay and paper-outcome tracking are research functions, not execution.
+1. A — EMA crossover
+2. D — Donchian breakout
+3. G — Opening-range breakout
+4. Morning V1 — morning trend breakout
+5. Hybrid — EMA/VWAP/ADX setup
 
-## 2. Infrastructure
+Do not redesign the broker, WebSocket, scheduler, database, Telegram, option-resolution, or deployment architecture unless a concrete compatibility issue requires a small change. This is a signal-engine replacement/extension, not a new infrastructure stack.
 
-- Python 3.11
-- FastAPI for health, readiness, and controlled research/status endpoints
-- Upstox market-data WebSocket as the primary live feed
-- Dhan as a controlled market-data/history failover where configured
-- Completed 5-minute candles as the only signal trigger input
-- Neon PostgreSQL for durable signal, candle, and outcome records
-- Telegram Bot API polling (not webhooks) for operator-facing notifications when explicitly enabled
-- Render deployment configuration, but no deployment or environment changes as part of repository implementation
+The bot is signal-only. Never place, modify, or cancel broker orders.
 
-WebSocket ticks maintain feed/quote state and may help construct candles. An engine may evaluate only a finalized candle. REST history/fallback must be rate-limited and must not silently mix incomplete or differently adjusted bars.
+## 2. Existing architecture to preserve
 
-## 3. Dependency direction
+The source application has been inspected. Its actual data and runtime design is:
 
-Domain types and indicators are pure Python and have no broker, database, Telegram, or web-framework dependencies.
+- **Python 3.11 + FastAPI**, started through the existing Gunicorn/Uvicorn single-worker pattern.
+- **Upstox REST is the source of completed 5-minute OHLCV candles and instrument-master data.**
+- **Upstox Market Data Feed V3 WebSocket is supplementary**: live quote cache and feed-health observations, including selected option quotes. It does not trigger signals and does not replace REST candle retrieval.
+- **Neon PostgreSQL** is the persistent store, with schema migrations, unique signal deduplication, persisted per-symbol lifecycle state, notification outbox, and outcomes.
+- **Telegram Bot API getUpdates long polling**; no webhook.
+- **Render** runs the existing one-web-service design. One Gunicorn worker is required because scheduler and Telegram polling are in-process.
+- The existing Upstox client contains request pacing/rate limiting, retry/circuit handling, instrument master resolution, historical/intraday candle methods, option contracts/chains, and optional quote methods.
+- The existing scanner uses a fixed validated 150-underlying universe, scheduled 5-minute boundaries, fetch delay, stale-bar suppression, bounded parallel REST fetches, warm-up history, diagnostics, and persisted signal lifecycle.
+- Existing option selection, Telegram formatting/delivery, outcome tracking, training/feedback controls, health/readiness endpoints, tests, and GitHub Actions are reusable infrastructure.
 
-Engines consume immutable completed-bar feature snapshots and return candidate signals. Each engine owns its configuration, session state, cooldown, and version. Engines must not import or call one another.
+**There is no Dhan failover in the inspected source architecture. Do not add Dhan, Dhan credentials, Dhan adapters, a provider failover layer, or Dhan environment variables.** Upstox remains the provider used by this bot.
 
-Services coordinate candle finalization, feature calculation, independent engine evaluation, persistence, and optional notification.
+The source code's current production signal path is Normal-only. Reuse its infrastructure and orchestration patterns, not its old Normal strategy rules as a hidden gate.
 
-Adapters implement Upstox, Dhan, Neon/Postgres, and Telegram interfaces. API exposes health/readiness and research controls. Backtesting replays historical data through the same engine interfaces.
+## 3. Reuse map — source application to this repository
 
-## 4. Proposed package layout
+| Source module | Reuse in this project |
+|---|---|
+| `app/web.py` | FastAPI startup/shutdown, health/readiness, admin and status endpoints |
+| `app/config.py` | IST, environment parsing, Upstox/Neon/Telegram settings, scheduler and request limits; replace Normal-only strategy settings with five engine configs |
+| `app/scheduler.py` | Five-minute boundary scheduler, fetch delay, late-wake/stale-signal policy, auth diagnostics |
+| `app/engine.py` | Scanner orchestration, bounded symbol fetches, indicator preparation, per-engine evaluation, dedupe, persistence, dispatch, tracking and diagnostics; replace Normal-only registry with five engines |
+| `app/upstox.py` | The single Upstox REST client, rate limiter, instrument master, completed candles, option contract/chain and optional quote access |
+| `app/market_stream.py` | Upstox V3 WebSocket quote cache, reconnect/resubscription and feed-health diagnostics; never a signal trigger |
+| `app/indicators.py` | Existing validated EMA/RSI/ADX/DI/ATR/VWAP feature calculations; extend only for features the five engines actually need |
+| `app/common.py` | Shared symbol, signal, feature/context and risk-level types; preserve compatible interfaces where practical |
+| `app/db.py` | Neon/Postgres schema migration, signal dedupe, state, outbox, feedback and outcome persistence |
+| `app/universe.py`, `app/symbols.py` | Validated static universe and Upstox option-contract resolution |
+| `app/options.py` | Option quote normalization, optional liquidity checks and premium tracking |
+| `app/telegram.py`, `app/telegram_polling.py` | Existing message formatting, batched delivery, long polling, feedback and research commands |
+| `app/tracker.py` | Existing signal outcome, MFE/MAE and time-to-target tracking |
+| `app/training.py`, `app/entry_training.py` | Existing bounded offline research and entry-quality analysis, retained separately from signal generation |
+| `render.yaml`, `requirements.txt`, `.env.example`, `.github/workflows/` | Reuse the existing runtime/dependency/deployment/test conventions; review names and required settings for this repository |
 
-    app/
-      main.py
-      api/
-      core/
-      domain/
-      indicators/
-      engines/
-        base.py
-        ema_crossover/
-        donchian/
-        opening_range/
-        morning_v1/
-        hybrid/
-      market_data/
-        interfaces.py
-        candle_builder.py
-        websocket/
-        history/
-        failover.py
-      services/
-      persistence/
-      notifications/
-      backtesting/
-    tests/
-      unit/
-      integration/
-      fixtures/
-    docs/
-    scripts/
+This map is the intended port plan. A source file is not considered copied or operational until it exists in this repository and passes its tests.
 
-This is a target layout, not a claim that files already exist. Add modules incrementally and keep each commit testable.
+## 4. Target changes: signal engines only
 
-## 5. Engine contracts and initial research rules
+Use a shared engine contract such as:
 
-All engines receive the same immutable feature snapshot for a symbol and completed 5-minute bar. Engine-specific state is isolated by engine, symbol, and trading session. A signal identity includes engine ID, strategy version, symbol, side, and bar timestamp.
+- Input: symbol metadata, ascending validated completed 5-minute OHLCV history, one immutable feature snapshot, IST session date, and engine-owned state.
+- Output: zero or one candidate signal for that engine/symbol/bar, plus a stable rejection reason for diagnostics.
+- State: independent per engine, symbol, and session; persisted through the existing database state mechanism.
+- Identity: engine ID, symbol, side, and completed-bar timestamp. Keep the strategy version in the signal snapshot/details so results can be compared without breaking existing deduplication.
+- Risk: return underlying reference entry/SL/targets using the established signal and tick-rounding conventions. Do not execute orders.
+- Independence: no engine imports another engine, reads another engine's mutable state, or uses another engine's signal as a gate.
+
+The scanner calculates shared indicators once per symbol/bar, then calls each enabled engine independently. One engine's rejection must not suppress another engine's candidate. Preserve all overlapping engine signals for research; handle portfolio overlap separately in analysis.
+
+Suggested signal modules:
+- `app/engines/ema_crossover.py`
+- `app/engines/donchian.py`
+- `app/engines/opening_range.py`
+- `app/engines/morning_v1.py`
+- `app/engines/hybrid.py`
+
+Keep shared feature/risk helpers outside those modules. Do not retain the old Normal score gate as a global filter.
+
+## 5. Initial engine research specifications
+
+These are the initial rules to implement and test. Keep parameters in engine-specific configuration; do not let one engine's threshold silently alter another.
 
 ### A — EMA crossover
-- Use completed 5-minute bars only.
-- Require a fresh EMA 9/21 cross within the prior 1–3 completed bars of the same session.
+- Completed 5-minute candles only.
+- Fresh EMA 9/21 cross within the prior 1–3 completed bars of the same session.
 - CALL: bullish cross, close above session VWAP, RSI 52–68, ADX >= 20, +DI > -DI.
 - PUT: bearish cross, close below session VWAP, RSI 32–48, ADX >= 20, -DI > +DI.
+- Engine-specific cooldown and one-signal-per-bar dedupe.
 
 ### D — Donchian breakout
 - Prior 12 completed bars define the channel; exclude the current bar.
 - CALL: fresh close above prior channel high, bullish EMA/VWAP alignment, RSI > 55, ADX > 18, RVOL >= 1.5.
-- PUT: inverse conditions, RSI < 45.
-- A bar already outside the channel before the current bar is not a fresh breakout.
+- PUT: fresh close below prior channel low, bearish EMA/VWAP alignment, RSI < 45, ADX > 18, RVOL >= 1.5.
+- Reject a breakout if the preceding completed bar was already outside the same channel. No repeated alerts for an already-established breakout.
 
 ### G — Opening-range breakout
-- First three completed 5-minute bars form the 09:15–09:30 IST opening range.
-- Do not evaluate a breakout until the range is complete.
-- Require close beyond the relevant range boundary, EMA 9/21 and VWAP alignment, and directional RSI/ADX/DI confirmation.
-- Reset range state each trading session.
+- First three completed 5-minute bars define the 09:15–09:30 IST opening range.
+- No breakout evaluation until all three bars are complete and valid.
+- CALL: close breaks above OR high with EMA9 > EMA21, close > VWAP, and directional RSI/ADX/DI confirmation.
+- PUT: inverse conditions below OR low.
+- Reset range state on each new trading session. Never build the range from incomplete bars.
 
 ### Morning V1 — morning trend breakout
-- Signal candle close must be between 09:45 and 11:00 IST.
-- Require a fresh break of prior 20-bar high/low, excluding the current bar.
-- Require EMA 9/21 and VWAP alignment, RVOL > 1.5, ADX > 28, and directional DI.
-- Require a fully completed 15-minute close versus EMA20 bias; never use a partially formed 15-minute candle.
-- Candle body >= 50% of range; close in outer 30% of range; extension <= 0.75 ATR.
-- Maximum one signal per symbol per session.
-- Evaluate the native 2.5 ATR stop as a separately reported experiment.
+- Signal candle close from 09:45 through 11:00 IST.
+- Fresh break of prior 20-bar high/low, excluding the current candle.
+- EMA9/21 and VWAP alignment, RVOL > 1.5, ADX > 28, and directional DI.
+- Latest fully completed 15-minute close versus EMA20 must agree with direction. Construct/use only completed 15-minute bars; no look-ahead.
+- Candle body >= 50% of range; close in outer 30% of range; breakout extension <= 0.75 ATR.
+- One signal per symbol per session.
+- Report the native 2.5 ATR stop as a separate Morning V1 experiment; do not silently mix it with the common baseline.
 
 ### Hybrid
-- Completed 5-minute bars only; fresh directional EMA cross, VWAP alignment, and directional DI.
+- Completed 5-minute bars; fresh directional EMA cross, VWAP alignment, and directional DI.
 - ADX >= 30; CALL RSI 55–62; PUT RSI 35–50.
 - ATR percentage <= 0.40%; EMA gap <= 0.05%; time window 10:00–14:00 IST.
 - CALL additionally requires RVOL >= 1.0 and VWAP distance <= 0.30%.
-- PUT tier A when RVOL >= 1.0 OR VWAP distance <= 0.30%; otherwise tier B. Keep tiers separate in results.
+- PUT tier A when RVOL >= 1.0 OR VWAP distance <= 0.30%; otherwise tier B. Preserve A/B tier identity in metrics.
 
-These are starting research specifications. Validate them against supplied research data and fixtures before treating them as production rules.
+Treat these as research starting specifications. Confirm them against the user's historical research artifacts and deterministic fixtures before any live alert integration.
 
-## 6. Shared feature calculation
+## 6. Shared indicators and candle integrity
 
-Calculate a single deterministic feature snapshot per symbol/bar:
+Reuse the existing indicator implementation as the baseline:
 - EMA 9/21 and EMA21 slope
-- Session VWAP
+- Session-reset VWAP
 - RSI(14)
-- ADX(14), +DI, -DI
-- ATR(14) and ATR percentage
-- RVOL
-- Prior highs/lows and candle body/range/wick metrics
+- Wilder ADX(14), +DI and -DI
+- ATR(14), ATR percentage
+- RVOL/time-of-day volume ratio
+- EMA cross age/count and candle body/close-position/range metrics
 
-Donchian, opening-range, and 15-minute context must be causal and session-aware. No look-ahead, incomplete candles, future data, or cross-engine signal gating.
+Add prior-N high/low, Donchian, opening-range and completed 15-minute context in a causal manner. Preserve the existing data validation rules: ascending timestamps, no duplicates, finite OHLCV, valid OHLC ranges, non-negative volume, sufficient warm-up history, IST session boundaries, and stale-bar suppression.
 
-## 7. Research and validation protocol
+**Signal source of truth:** Upstox REST completed 5-minute candles. WebSocket ticks are supplementary quote/feed-health data only. Never create a signal from a live tick or a partially formed candle.
 
-- Replay historical data chronologically through the same engine interface used live.
-- Baseline comparison: next 5-minute bar open entry; 1.2 ATR stop; 1.5R target; maximum 12 bars; no overnight; stop-first when stop and target collide within one bar; exit at session end.
-- Report Morning V1's native 2.5 ATR stop separately rather than silently changing the common baseline.
-- Use chronological train/validation/final-test partitions. Never tune on the final test partition.
-- Report sample size, win rate, expectancy in R, profit factor, max drawdown, average win/loss, MFE/MAE, holding time, symbol/session concentration, and overlapping signals.
-- Preserve simultaneous engine signals for research, but do not count correlated overlaps as independent portfolio trades.
-- Underlying OHLCV outcomes are not option-premium P&L. Premium profitability requires historical data for the actual option contracts and a realistic fill/cost model.
+## 7. Persistence, notifications and research
 
-No win-rate or profit guarantee is valid. An engine is not promoted based on a small sample or in-sample results alone.
+Reuse the existing Neon schema/migration and persistence patterns where possible:
+- Keep the existing signal uniqueness/deduplication model, using distinct engine/module IDs.
+- Persist each engine's lifecycle state independently; do not share the Normal state key.
+- Preserve notification outbox/retry and Telegram batching.
+- Preserve feedback labels, feature snapshots, MFE/MAE, bars held, and outcome tracking.
+- Keep training/proposal workflows offline or shadow-only; they must not automatically modify live engine parameters.
+- Keep option selection and quote tracking as existing supporting infrastructure. Underlying OHLCV backtests are not option-premium P&L; option-premium claims require historical candles/quotes for the actual contracts and realistic costs.
 
-## 8. Implementation sequence
+## 8. Validation
 
-1. Bootstrap project, settings, logging, domain types, and tests.
-2. Implement completed-candle pipeline and market-data interfaces; test candle finalization and reconnect/failover behavior.
-3. Implement shared indicators with deterministic fixture tests.
-4. Implement Engine A; unit test and historical replay before moving on.
-5. Implement D, then G, Morning V1, and Hybrid, one engine at a time.
-6. Add persistence, signal deduplication, outcomes, and research metrics.
-7. Add Telegram polling and FastAPI operational endpoints.
-8. Add Render configuration only after local tests and configuration review.
+For each engine, separately run:
+1. Unit tests for every gate, edge case, session reset and freshness rule.
+2. Historical replay on the same validated completed 5-minute dataset.
+3. Chronological train/validation/final-test split; never tune on final test.
+4. Metrics: sample size, win rate, expectancy in R, profit factor, max drawdown, average win/loss, MFE/MAE, holding time, symbol/session concentration, and overlapping signals.
 
-## 9. Non-negotiable invariants
+Common comparison baseline: next 5-minute bar open entry, 1.2 ATR stop, 1.5R target, maximum 12 bars, no overnight, stop-first same-bar collision, session-end exit. Morning V1's 2.5 ATR native stop is reported separately. Do not claim positive expectancy or a target win rate until reproduced on held-out data with adequate sample size.
 
-- No order-placement code or broker trading scopes.
-- No branch creation; changes go directly to the repository default branch.
-- No deployment, Render restart, credential rotation, or environment changes without explicit user approval.
-- No early/incomplete-candle signal evaluation.
-- No engine imports another engine or shares mutable state with another engine.
-- Fail closed on stale, malformed, out-of-order, or insufficient candle data.
-- Keep secrets out of source control and logs.
+## 9. Implementation order
+
+1. Port the existing working application architecture and tests into this repository, preserving the Upstox-only feed, REST candle path, Neon, Telegram polling, option utilities, scheduler, FastAPI and Render conventions.
+2. Remove/omit the old Normal signal module from the new runtime path. Keep only shared indicator, signal contract, risk, state and infrastructure utilities that are still needed.
+3. Add engine A and its unit/replay tests.
+4. Add D and its tests.
+5. Add G and its tests.
+6. Add Morning V1 and its tests.
+7. Add Hybrid and its tests.
+8. Wire all five engines into the existing scanner independently; validate persistence, dedupe, diagnostics and alert routing.
+9. Run the full existing and new test suite. Do not deploy until separately authorized.
+
+## 10. Non-negotiable constraints
+
+- Upstox only; no Dhan failover or Dhan-specific configuration.
+- REST completed 5-minute candles trigger signals; Upstox V3 WebSocket remains supplementary.
+- No order placement, modification, or cancellation.
+- No branch creation; commit directly to the default branch.
+- No Render deployment/restart or environment/secret changes without explicit approval.
+- No incomplete-candle evaluation, look-ahead, or stale signal dispatch.
+- No shared mutable state or cross-engine gating.
+- Keep secrets out of Git and logs.
