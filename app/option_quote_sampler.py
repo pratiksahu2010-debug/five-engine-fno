@@ -138,10 +138,13 @@ class OptionQuoteSampler:
                     bid_value = ask_value = bid_qty_value = ask_qty_value = None
                 has_executable_book = (
                     book_received_stamp_ms > 0
-                    and bid_value is not None and bid_value > 0
-                    and ask_value is not None and ask_value >= bid_value
-                    and bid_qty_value is not None and bid_qty_value > 0
-                    and ask_qty_value is not None and ask_qty_value > 0
+                    and (
+                        (bid_value is not None and bid_value > 0
+                         and bid_qty_value is not None and bid_qty_value > 0)
+                        or
+                        (ask_value is not None and ask_value > 0
+                         and ask_qty_value is not None and ask_qty_value > 0)
+                    )
                 )
                 if received_stamp_ms <= 0 or (ltp is None and not has_executable_book):
                     continue
