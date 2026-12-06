@@ -18,6 +18,8 @@ def _signal(module):
                     "status": "SELECTED",
                     "instrument_key": f"{module}_ITM",
                     "entry_price": 100.0,
+                    "entry_source": "ASK",
+                    "entry_ask_qty": 10,
                     "estimated_total_cost_pct": 0.5,
                     "lot_size": 50,
                 }
@@ -32,6 +34,7 @@ def test_same_net_roe_calculation_supports_both_retained_engines():
         "quote_received_at": "2026-12-01T10:00:01+05:30",
         "quote_timestamp": "2026-12-01T10:00:01+05:30",
         "bid": 110.0,
+        "bid_qty": 10,
         "quote_age_sec": 1,
         "book_quote_age_sec": 1,
     }
