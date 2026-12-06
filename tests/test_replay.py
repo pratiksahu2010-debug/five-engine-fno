@@ -189,6 +189,7 @@ def test_engine_a_does_not_force_exit_after_replay_max_bars(monkeypatch):
     # TP1 and TP2 are touched only well after max_bars=2.
     frame.iloc[55, frame.columns.get_loc("high")] = 102.5
     frame.iloc[55, frame.columns.get_loc("low")] = 100.1
+    frame.iloc[55, frame.columns.get_loc("close")] = 100.2
     info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05)
     trades = replay.replay_symbol(
         info, frame, engine_ids=["A"], config=replay.ReplayConfig(max_bars=2),
