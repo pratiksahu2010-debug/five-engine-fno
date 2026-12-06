@@ -692,13 +692,20 @@ class Engine:
                     diag["scope"] = "disabled"
                     output[module_id] = diag
                     continue
+                open_rows_loaded = True
                 try:
                     open_rows = self.store.open_signals(now.date(), module_id)
                 except Exception:
                     log.exception("could not batch-load open signals for engine %s", module_id)
                     open_rows = []
-                if self.option_quote_sampler is not None and module_id == "A":
-                    self.option_quote_sampler.sync_open_signals(open_rows, module="A", now=now)
+                    open_rows_loaded = False
+                # A failed database read is not evidence that tracked signals
+                # closed. Do not advance the sampler's post-close lifecycle.
+                if (open_rows_loaded and self.option_quote_sampler is not None
+                        and module_id == "A"):
+                    self.option_quote_sampler.sync_open_signals(
+                        open_rows, module="A", now=now
+                    )
                 open_by_symbol = {}
                 for open_row in open_rows:
                     open_by_symbol.setdefault(open_row.get("symbol", ""), []).append(open_row)
