@@ -32,7 +32,7 @@ from .options import (initial_option_tracking, snapshot_metrics, validate_option
 from .scanner_lease import ScannerLease
 from .signal_engines import ema_cross, hybrid
 from .telegram import format_signal, send
-from .tracker import measure_excursions, measure_target_times, simulate
+from .tracker import measure_excursions, measure_target_times, simulate_with_exit_time
 from .universe import Universe, build_universe, option_moneyness_candidates
 
 log = logging.getLogger("engine")
@@ -516,14 +516,14 @@ class Engine:
                 return []
         active_rows = []
         for row in rows:
-            status, rr = simulate(row, frame, time(15, 15))
+            status, rr, exit_confirmation_time = simulate_with_exit_time(row, frame, time(15, 15))
             try:
                 mfe, mae, bars, _ = measure_excursions(row, frame, time(15, 15))
                 self.store.update_excursions(row["id"], mfe, mae, bars)
                 tp1_bars, tp2_bars = measure_target_times(row, frame, time(15, 15))
                 self.store.update_target_times(row["id"], tp1_bars, tp2_bars)
                 if status != row["status"]:
-                    self.store.update_outcome(row["id"], status, rr)
+                    self.store.update_outcome(row["id"], status, rr, closed_at=exit_confirmation_time)
                 # TP1 is a partial exit, not a fully closed trade. Keep it in
                 # the active set until breakeven, TP2, SL, or EOD completes it.
                 if status in ("OPEN", "TP1"):
