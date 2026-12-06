@@ -50,7 +50,9 @@ class OptionQuoteSampler:
                 return {}
         return value if isinstance(value, dict) else {}
 
-    def sync_open_signals(self, rows: list[dict], now: datetime | None = None) -> None:
+    def sync_open_signals(
+        self, rows: list[dict], module: str | None = None, now: datetime | None = None
+    ) -> None:
         """Refresh open signals; retain disappeared signals for a post-close window."""
         now = now or datetime.now(timezone.utc)
         seen = set()
@@ -89,6 +91,8 @@ class OptionQuoteSampler:
                 }
 
             for signal_id, item in list(self._signals.items()):
+                if module is not None and item.get("module") != module:
+                    continue
                 if signal_id not in seen and item["closed_at"] is None:
                     item["closed_at"] = now
                 closed_at = item.get("closed_at")
