@@ -21,6 +21,7 @@ from .indicators import Features
 from .indicators import add_indicators
 from .signal_engines import ema_cross, hybrid
 from .signal_engines.base import directional_round
+from .tracker import LIVE_SESSION_END
 
 REPLAY_ENGINES = {
     "A": ema_cross,
@@ -33,6 +34,7 @@ _ORIGINAL_REPLAY_ENGINES = dict(REPLAY_ENGINES)
 class ReplayConfig:
     stop_atr: float = 1.2
     target_r: float = 1.5
+    # Retained for config compatibility; live engines have no bar-count timeout.
     max_bars: int = 12
     session_end: time = time(15, 30)
     candle_minutes: int = 5
@@ -187,9 +189,8 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
         return None
 
     side = 1 if signal.side == "LONG" else -1
-    # The live scanner calls tracker.simulate(..., session_end=15:15).
-    # Mirror that exact cutoff for Engine A; other engines keep ReplayConfig.
-    session_end = time(15, 15) if engine_id == "A" else config.session_end
+    # Both retained engines use the same live tracker cutoff.
+    session_end = LIVE_SESSION_END
     has_live_levels = all(
         hasattr(signal, name) and getattr(signal, name) is not None
         for name in ("entry", "sl", "tp1", "tp2")
@@ -224,10 +225,9 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
             or (side < 0 and not stop > entry > target1 > target2)):
         return None
     r1, r2 = abs(target1 - entry) / risk, abs(target2 - entry) / risk
-    # Live Engine A is tracked until its stop, target, or session close.
-    # Keep the max-bars research timeout only for other engines.
-    last_pos = (len(frame) - 1 if engine_id == "A"
-                else min(len(frame) - 1, entry_pos + config.max_bars - 1))
+    # Live A and Hybrid remain active until a strategy exit or session close.
+    # Do not apply an artificial replay-only bar-count timeout.
+    last_pos = len(frame) - 1
     exit_price = None
     exit_ts = None
     exit_reason = None
@@ -282,10 +282,10 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
             exit_price, exit_ts, exit_reason = target2, ts, "TP2"
             break
 
-        if bar_end.time() >= session_end or (engine_id != "A" and pos == last_pos):
+        if bar_end.time() >= session_end:
             exit_price = close
             exit_ts = ts
-            exit_reason = "EOD" if bar_end.time() >= session_end else "TIME"
+            exit_reason = "EOD"
             if stage == "OPEN":
                 realized_r = side * (close - entry) / risk
             else:
@@ -304,8 +304,9 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
         "engine": engine_id, "symbol": info.symbol, "side": signal.side,
         "signal_bar_ts": signal_ts.isoformat(), "entry_bar_ts": entry_ts.isoformat(),
         "entry": entry, "stop": stop, "target": target1, "target2": target2,
-        "exit_bar_ts": exit_ts.isoformat(), "exit": exit_price,
-        "exit_reason": exit_reason, "bars_held": bars_held,
+        "exit_bar_ts": exit_ts.isoformat(),
+        "exit_confirmation_ts": (pd.Timestamp(exit_ts) + pd.Timedelta(minutes=config.candle_minutes)).isoformat(),
+        "exit": exit_price, "exit_reason": exit_reason, "bars_held": bars_held,
         "signal_atr": float(signal.atr), "risk_points": risk, "gross_points": gross_points,
         "gross_r": realized_r, "gross_return_pct": gross_points / entry * 100.0,
     }
