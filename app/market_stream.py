@@ -330,12 +330,9 @@ class UpstoxMarketStream:
 
             ltp = float(ltpc.ltp)
             exchange_ts_ms = int(ltpc.ltt)
-            # A protobuf default (0) or non-finite price is not a real quote.
-            # It must not make the feed look fresh to /ready or option tracking.
-            if not math.isfinite(ltp) or ltp <= 0 or exchange_ts_ms <= 0:
-                continue
+            valid_ltp = math.isfinite(ltp) and ltp > 0 and exchange_ts_ms > 0
             quote = {
-                "ltp": ltp,
+                "ltp": ltp if valid_ltp else None,
                 # LTPC.ltt is last-traded time, not a book-update timestamp.
                 "exchange_ts_ms": exchange_ts_ms,
                 "received_at": now,
@@ -361,11 +358,13 @@ class UpstoxMarketStream:
                 if levels:
                     bid = float(levels[0].bidP)
                     ask = float(levels[0].askP)
-                    if bid > 0 and ask >= bid:
+                    if bid > 0:
                         quote["bid"] = bid
-                        quote["ask"] = ask
                         quote["bid_qty"] = int(levels[0].bidQ)
+                    if ask > 0:
+                        quote["ask"] = ask
                         quote["ask_qty"] = int(levels[0].askQ)
+                    if quote["bid"] is not None or quote["ask"] is not None:
                         quote["book_received_at"] = now
                         quote["book_received_at_ms"] = received_at_ms
                 quote["implied_volatility"] = float(market_body.iv) if market_body.iv > 0 else None
@@ -379,11 +378,13 @@ class UpstoxMarketStream:
                 quote["oi"] = float(first_level_body.oi)
                 bid = float(first_level_body.firstDepth.bidP)
                 ask = float(first_level_body.firstDepth.askP)
-                if bid > 0 and ask >= bid:
+                if bid > 0:
                     quote["bid"] = bid
-                    quote["ask"] = ask
                     quote["bid_qty"] = int(first_level_body.firstDepth.bidQ)
+                if ask > 0:
+                    quote["ask"] = ask
                     quote["ask_qty"] = int(first_level_body.firstDepth.askQ)
+                if quote["bid"] is not None or quote["ask"] is not None:
                     quote["book_received_at"] = now
                     quote["book_received_at_ms"] = received_at_ms
                 quote["implied_volatility"] = float(first_level_body.iv) if first_level_body.iv > 0 else None
@@ -392,6 +393,17 @@ class UpstoxMarketStream:
                     quote["gamma"] = float(first_level_body.optionGreeks.gamma)
                     quote["theta"] = float(first_level_body.optionGreeks.theta)
                     quote["vega"] = float(first_level_body.optionGreeks.vega)
+            # A depth-only update is still an executable market snapshot even
+            # when LTPC has no last trade yet. Do not publish an empty packet.
+            has_book = (
+                (quote.get("bid") is not None and quote.get("bid") > 0
+                 and quote.get("bid_qty") is not None and quote.get("bid_qty") > 0)
+                or
+                (quote.get("ask") is not None and quote.get("ask") > 0
+                 and quote.get("ask_qty") is not None and quote.get("ask_qty") > 0)
+            )
+            if not valid_ltp and not has_book:
+                continue
             updates[key] = quote
 
         with self._lock:
@@ -402,9 +414,16 @@ class UpstoxMarketStream:
                 incoming_ts = int(quote.get("exchange_ts_ms") or 0)
                 # Reject out-of-order trades, but preserve changed book updates
                 # when LTPC.ltt (last-traded time) has not changed.
-                if previous_ts > 0 and incoming_ts < previous_ts:
+                if previous_ts > 0 and incoming_ts > 0 and incoming_ts < previous_ts:
                     continue
                 if previous is not None:
+                    # Depth-only updates can arrive before the first trade.
+                    # Keep the last traded price/time while independently
+                    # refreshing the order book receipt timestamp.
+                    if quote.get("ltp") is None:
+                        quote["ltp"] = previous.get("ltp")
+                    if incoming_ts <= 0:
+                        quote["exchange_ts_ms"] = previous_ts
                     # LTPC-only or incomplete snapshots do not carry an order
                     # book. Preserve the last known values without refreshing
                     # their independent book timestamp.

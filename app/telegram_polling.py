@@ -307,7 +307,7 @@ class TelegramPoller:
                 "/relabel <id> <GOOD|BAD|LATE|FAKE|SKIP>\n"
                 "/train · /daytrain [status|report|on|off] · /proposals · /approve <id> · /rollback <id>\n"
                 "/export · /shadow on|off · /pause · /resume\n"
-                "/actualcost <signal_id> <quantity_units> <brokerage_rupees> <other_fees_rupees> <slippage_rupees>\n"
+                "/actualcost <signal_id> <quantity_units> <brokerage_rupees> <all_other_charges_rupees> <slippage_rupees>\n"
                 "Signal-only: no order placement or execution.")
         elif command == "/status":
             status = self.engine.status()
@@ -429,7 +429,7 @@ class TelegramPoller:
                 self._reply("CSV export failed. Check Telegram connectivity and bot permissions.")
         elif command == "/actualcost":
             if len(parts) != 6:
-                self._reply("Usage: /actualcost <signal_id> <quantity_units> <brokerage_rupees> <other_fees_rupees> <slippage_rupees> — enter values from your broker record.")
+                self._reply("Usage: /actualcost <signal_id> <quantity_units> <brokerage_rupees> <other_fees_rupees> <slippage_rupees> Other charges must include exchange fees, STT, stamp duty, SEBI, IPFT and GST from the contract note.")
             else:
                 try:
                     signal_id = int(parts[1])
@@ -446,7 +446,7 @@ class TelegramPoller:
                 except (ValueError, TypeError):
                     ok = False
                 self._reply(
-                    "Actual brokerage, other fees and slippage saved separately from your broker reconciliation."
+                    "Brokerage, all non-brokerage charges (exchange, STT, stamp duty, SEBI, IPFT and GST) and slippage saved from your broker reconciliation."
                     if ok else "Could not save costs. Check the option signal ID, quantity and non-negative rupee amounts."
                 )
         elif command == "/pause":

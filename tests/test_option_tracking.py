@@ -7,6 +7,8 @@ def quote(age=2, timestamp="2026-12-01T04:00:00+00:00", bid=10.0, ask=10.2, ltp=
         "quote_timestamp": timestamp,
         "bid": bid,
         "ask": ask,
+        "bid_qty": 10,
+        "ask_qty": 12,
         "ltp": ltp,
     }
 
@@ -71,3 +73,24 @@ def test_otm_research_tracking_is_independent_from_selected_contract():
     assert updated_primary["otm_research"]["mfe_points"] == 0.0
     assert round(updated_otm["mfe_points"], 6) == 0.3
     assert updated_otm["status"] == "OBSERVATION_ONLY"
+
+
+def test_initial_tracking_rejects_missing_or_zero_ask_quantity_even_with_ltp():
+    missing = quote()
+    missing.pop("ask_qty")
+    state = initial_option_tracking("NSE_FO|TEST", missing, 20)
+    assert state["entry_price"] is None
+    assert state["entry_source"] == "MISSING"
+
+    zero = initial_option_tracking("NSE_FO|TEST", quote() | {"ask_qty": 0}, 20)
+    assert zero["entry_price"] is None
+    assert zero["entry_source"] == "MISSING"
+
+
+def test_premium_excursion_does_not_fall_back_to_ltp_without_bid_quantity():
+    state = initial_option_tracking("NSE_FO|TEST", quote(), 20)
+    no_size = quote(timestamp="2026-12-01T04:00:05+00:00", bid=12.0)
+    no_size.pop("bid_qty")
+    updated = update_option_tracking(state, no_size, 20)
+    assert updated["mfe_points"] == state["mfe_points"]
+    assert updated["quote_samples"] == state["quote_samples"]
