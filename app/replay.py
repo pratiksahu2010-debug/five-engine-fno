@@ -221,7 +221,10 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
             or (side < 0 and not stop > entry > target1 > target2)):
         return None
     r1, r2 = abs(target1 - entry) / risk, abs(target2 - entry) / risk
-    last_pos = min(len(frame) - 1, entry_pos + config.max_bars - 1)
+    # Live Engine A is tracked until its stop, target, or session close.
+    # Keep the max-bars research timeout only for other engines.
+    last_pos = (len(frame) - 1 if engine_id == "A"
+                else min(len(frame) - 1, entry_pos + config.max_bars - 1))
     exit_price = None
     exit_ts = None
     exit_reason = None
@@ -276,7 +279,7 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
             exit_price, exit_ts, exit_reason = target2, ts, "TP2"
             break
 
-        if bar_end.time() >= config.session_end or pos == last_pos:
+        if bar_end.time() >= config.session_end or (engine_id != "A" and pos == last_pos):
             exit_price = close
             exit_ts = ts
             exit_reason = "EOD" if bar_end.time() >= config.session_end else "TIME"
@@ -366,6 +369,16 @@ def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
                 trades.append(trade)
                 if engine_id == "A":
                     a_active_until = pd.Timestamp(trade["exit_bar_ts"])
+            elif engine_id == "A":
+                # The live tracker still considers a no-exit signal OPEN.
+                # Block further same-underlying entries for the rest of this
+                # session instead of silently permitting an overlap.
+                signal_day = enriched.index[pos].date()
+                same_day = np.flatnonzero(
+                    np.asarray([stamp.date() for stamp in enriched.index], dtype=object) == signal_day
+                )
+                if len(same_day):
+                    a_active_until = enriched.index[int(same_day[-1])]
     return sorted(trades, key=lambda item: (item["signal_bar_ts"], item["engine"], item["symbol"]))
 
 
