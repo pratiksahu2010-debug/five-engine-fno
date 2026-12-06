@@ -19,6 +19,7 @@ def test_sampler_records_new_exchange_quotes_for_all_moneyness_candidates():
         f"KEY_{label}": {
             "exchange_ts_ms": stamp, "received_at_ms": stamp, "ltp": price, "bid": price - 0.1,
             "ask": price + 0.1, "bid_qty": 10, "ask_qty": 12, "volume": 100,
+            "book_received_at_ms": stamp,
             "oi": 1000,
         }
         for label, price in (("ATM", 10), ("ITM", 20), ("OTM", 5))
@@ -42,6 +43,8 @@ def test_sampler_records_new_exchange_quotes_for_all_moneyness_candidates():
     assert {row["moneyness"] for row in store.rows} == {"ATM", "ITM", "OTM"}
     assert next(row for row in store.rows if row["moneyness"] == "ITM")["candidate_status"] == "SELECTED"
     assert all(row["spread_pct"] > 0 for row in store.rows)
+    assert all(row["book_quote_age_sec"] == 0 for row in store.rows)
+    assert all(row["book_received_at"] is not None for row in store.rows)
 
 
 def test_sampler_retains_disappeared_signal_for_post_close_window():
@@ -149,3 +152,25 @@ def test_sampler_retries_same_quote_after_storage_failure():
     assert sampler.sample_once(now=now) == 0
     assert sampler.sample_once(now=now) == 1
     assert len(store.rows) == 1
+
+
+
+def test_sampler_exposes_stale_book_age_separately_from_fresh_ltp():
+    now = datetime(2026, 12, 7, 4, 1, tzinfo=timezone.utc)
+    receive_ms = int(now.timestamp() * 1000)
+    book_ms = receive_ms - 45_000
+    quote = {
+        "exchange_ts_ms": receive_ms,
+        "received_at_ms": receive_ms,
+        "book_received_at_ms": book_ms,
+        "ltp": 10.0, "bid": 9.9, "ask": 10.1,
+    }
+    store = Store()
+    sampler = OptionQuoteSampler(SimpleNamespace(quote=lambda _key: quote), store)
+    sampler.sync_open_signals([{
+        "id": 7, "module": "A", "option_tracking": {"instrument_key": "OPTION_KEY"}
+    }], module="A", now=now)
+
+    assert sampler.sample_once(now=now) == 1
+    assert store.rows[0]["quote_age_sec"] == 0
+    assert store.rows[0]["book_quote_age_sec"] == 45
