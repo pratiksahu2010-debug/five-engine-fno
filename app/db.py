@@ -569,7 +569,7 @@ class MemoryStore:
             for r in self.rows:
                 if r["trade_day"] < day and r["status"] in ("OPEN", "TP1"):
                     r["status"] = "EXPIRED"
-                    r["closed_at"] = r.get("closed_at") or datetime.now(timezone.utc)
+                    r["closed_at"] = r.get("closed_at") or closed_at or datetime.now(timezone.utc)
 
     def last_signal_ts(self, module: str, symbol: str, side: Optional[str] = None) -> Optional[datetime]:
         # side=None intentionally returns the latest CALL or PUT for symbol-wide cooldown.
@@ -586,7 +586,7 @@ class MemoryStore:
                     if r["trade_day"] == day and r["status"] in ("OPEN", "TP1")
                     and (module is None or r["module"] == module) and (symbol is None or r["symbol"] == symbol)]
 
-    def update_outcome(self, sid: int, status: str, r_result: Optional[float]):
+    def update_outcome(self, sid: int, status: str, r_result: Optional[float], closed_at: Optional[datetime] = None):
         label = "WIN" if r_result is not None and r_result > 0 else "LOSS" if r_result is not None and r_result < 0 else "BREAKEVEN" if r_result is not None else None
         with self.lock:
             for r in self.rows:
@@ -1191,14 +1191,14 @@ class PostgresStore(MemoryStore):
         sql += " ORDER BY bar_ts, id"
         return [_row_to_dict(r) for r in self._run(sql, params, "all")]
 
-    def update_outcome(self, sid: int, status: str, r_result: Optional[float]):
+    def update_outcome(self, sid: int, status: str, r_result: Optional[float], closed_at: Optional[datetime] = None):
         closed = status not in ("OPEN", "TP1")
         label = "WIN" if r_result is not None and r_result > 0 else "LOSS" if r_result is not None and r_result < 0 else "BREAKEVEN" if r_result is not None else None
         self._run("UPDATE signals SET status=%s, r_result=COALESCE(%s, r_result), "
                   "net_r=CASE WHEN %s IS NULL THEN net_r ELSE %s-COALESCE(cost_r,0) END, "
                   "auto_label=COALESCE(%s,auto_label), first_hit=COALESCE(first_hit,%s), "
-                  "closed_at=CASE WHEN %s THEN now() ELSE closed_at END WHERE id=%s",
-                  (status, r_result, r_result, r_result, label, ("SL" if status == "SL" else "TP1" if status in ("TP1", "TP1_BE", "TP2") else None), closed, sid))
+                  "closed_at=CASE WHEN %s THEN COALESCE(closed_at,%s,now()) ELSE closed_at END WHERE id=%s",
+                  (status, r_result, r_result, r_result, label, ("SL" if status == "SL" else "TP1" if status in ("TP1", "TP1_BE", "TP2") else None), closed, closed_at, sid))
 
     def set_feedback(self, sid: int, label: str) -> bool:
         if label not in {"GOOD","BAD","LATE","FAKE","SKIP"}: return False
