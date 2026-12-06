@@ -1,4 +1,4 @@
-from scripts.export_option_research import COLUMNS, flatten_option_research
+from scripts.export_option_research import COLUMNS, ROE_COLUMNS, flatten_option_research
 
 
 def test_export_flattens_atm_itm_otm_rows_without_database_mutation():
@@ -61,3 +61,11 @@ def test_export_accepts_json_encoded_tracking_and_skips_missing_candidates():
         "option_tracking": '{"contract_research":{"PUT_ATM":{"instrument_key":"NSE_FO|PUT_ATM"}}}',
     }
     assert flatten_option_research([signal]) == []
+
+
+
+def test_net_roe_export_includes_quote_and_cost_quality_labels():
+    assert {
+        "roe_type", "price_basis", "fee_schedule_status", "fee_schedule_note",
+        "cost_breakdown_completeness",
+    }.issubset(set(ROE_COLUMNS))
