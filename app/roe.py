@@ -109,19 +109,20 @@ def _actual_cost_data(actual: dict):
     )
     parsed = {key: _number(actual.get(key)) for key in fee_keys
               if key in actual and actual.get(key) is not None}
-    if any(value is None or value < 0 for value in parsed.values()):
-        return None, {}, None
-
     total = _number(actual.get("total_cost_rupees"))
     if total is not None and total >= 0:
-        breakdown = {key: parsed.get(key) for key in fee_keys}
-        if all(parsed.get(key) is not None for key in (
+        # The supplied broker total is authoritative. Invalid/missing component
+        # rows are left blank rather than overriding or falsifying that total.
+        valid = {key: value if value is not None and value >= 0 else None
+                 for key, value in parsed.items()}
+        breakdown = {key: valid.get(key) for key in fee_keys}
+        if all(breakdown.get(key) is not None for key in (
             "brokerage_rupees", "exchange_charges_rupees", "stt_rupees",
             "stamp_duty_rupees", "sebi_charges_rupees", "ipft_charges_rupees",
             "gst_rupees",
         )):
             completeness = "ITEMIZED"
-        elif all(parsed.get(key) is not None for key in (
+        elif all(breakdown.get(key) is not None for key in (
             "brokerage_rupees", "other_fees_rupees", "slippage_rupees",
         )):
             completeness = "AGGREGATE"
@@ -129,6 +130,9 @@ def _actual_cost_data(actual: dict):
             completeness = "TOTAL_ONLY"
         breakdown["total_cost_rupees"] = total
         return total, breakdown, completeness
+
+    if any(value is None or value < 0 for value in parsed.values()):
+        return None, {}, None
 
     itemized_required = (
         "brokerage_rupees", "exchange_charges_rupees", "stt_rupees",
@@ -139,11 +143,13 @@ def _actual_cost_data(actual: dict):
         for key in ("other_fees_rupees", "slippage_rupees"):
             parsed.setdefault(key, 0.0)
         total = sum(parsed.get(key, 0.0) for key in fee_keys)
+        parsed["total_cost_rupees"] = total
         return total, parsed, "ITEMIZED"
 
     legacy_required = ("brokerage_rupees", "other_fees_rupees", "slippage_rupees")
     if all(parsed.get(key) is not None for key in legacy_required):
         total = sum(parsed[key] for key in legacy_required)
+        parsed["total_cost_rupees"] = total
         return total, parsed, "AGGREGATE"
 
     return None, {}, None
