@@ -350,7 +350,14 @@ def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
                     and engine_id not in candidates):
                 continue
             if history is None:
-                history = enriched.iloc[:pos + 1]
+                # Engine A's only history-dependent check is a fresh EMA cross
+                # within the current/previous two bars. Pass exactly that causal
+                # four-bar window instead of copying the entire session history
+                # for every candidate. Other engines retain their full history.
+                history = (
+                    enriched.iloc[max(0, pos - 3):pos + 1]
+                    if engine_id == "A" else enriched.iloc[:pos + 1]
+                )
             signal, _reason = strategy.evaluate(info, history, features, Ctx())
             if signal is None:
                 continue
