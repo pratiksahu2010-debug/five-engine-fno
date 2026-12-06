@@ -87,9 +87,11 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
         delay = (stamp - closed_at).total_seconds()
         if delay > max_exit_delay_sec:
             continue
-        age = _number(quote.get("quote_age_sec"))
+        # A fresh last-trade timestamp does not guarantee a fresh order book.
+        # Exit marks are executable bid-side marks, so require a fresh book.
+        book_age = _number(quote.get("book_quote_age_sec"))
         bid = _number(quote.get("bid"))
-        if age is None or age < 0 or age > 20 or bid is None or bid <= 0:
+        if book_age is None or book_age < 0 or book_age > 20 or bid is None or bid <= 0:
             continue
         candidates.append((delay, stamp, bid, quote))
     if not candidates:
@@ -153,7 +155,7 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
         "quantity": int(quantity) if quantity is not None and quantity > 0 else None,
         "capital_deployed_rupees": round(capital, 2) if capital is not None else None,
         "net_pnl_rupees": round(net_pnl, 2) if net_pnl is not None else None,
-        "exit_quote_age_sec": round(_number(quote.get("quote_age_sec")), 3),
+        "exit_book_age_sec": round(_number(quote.get("book_quote_age_sec")), 3),
     }
 
 
