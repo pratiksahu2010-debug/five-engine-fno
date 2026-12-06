@@ -358,11 +358,13 @@ class UpstoxMarketStream:
                 if levels:
                     bid = float(levels[0].bidP)
                     ask = float(levels[0].askP)
-                    if bid > 0 and ask >= bid:
+                    if bid > 0:
                         quote["bid"] = bid
-                        quote["ask"] = ask
                         quote["bid_qty"] = int(levels[0].bidQ)
+                    if ask > 0:
+                        quote["ask"] = ask
                         quote["ask_qty"] = int(levels[0].askQ)
+                    if quote["bid"] is not None or quote["ask"] is not None:
                         quote["book_received_at"] = now
                         quote["book_received_at_ms"] = received_at_ms
                 quote["implied_volatility"] = float(market_body.iv) if market_body.iv > 0 else None
@@ -376,11 +378,13 @@ class UpstoxMarketStream:
                 quote["oi"] = float(first_level_body.oi)
                 bid = float(first_level_body.firstDepth.bidP)
                 ask = float(first_level_body.firstDepth.askP)
-                if bid > 0 and ask >= bid:
+                if bid > 0:
                     quote["bid"] = bid
-                    quote["ask"] = ask
                     quote["bid_qty"] = int(first_level_body.firstDepth.bidQ)
+                if ask > 0:
+                    quote["ask"] = ask
                     quote["ask_qty"] = int(first_level_body.firstDepth.askQ)
+                if quote["bid"] is not None or quote["ask"] is not None:
                     quote["book_received_at"] = now
                     quote["book_received_at_ms"] = received_at_ms
                 quote["implied_volatility"] = float(first_level_body.iv) if first_level_body.iv > 0 else None
@@ -392,8 +396,11 @@ class UpstoxMarketStream:
             # A depth-only update is still an executable market snapshot even
             # when LTPC has no last trade yet. Do not publish an empty packet.
             has_book = (
-                quote.get("bid") is not None and quote.get("ask") is not None
-                and quote.get("bid") > 0 and quote.get("ask") >= quote.get("bid")
+                (quote.get("bid") is not None and quote.get("bid") > 0
+                 and quote.get("bid_qty") is not None and quote.get("bid_qty") > 0)
+                or
+                (quote.get("ask") is not None and quote.get("ask") > 0
+                 and quote.get("ask_qty") is not None and quote.get("ask_qty") > 0)
             )
             if not valid_ltp and not has_book:
                 continue
