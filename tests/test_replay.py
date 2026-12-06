@@ -1,8 +1,10 @@
 from types import SimpleNamespace
 
 import pandas as pd
+import numpy as np
 
 import app.replay as replay
+from app.signal_engines import ema_cross
 from app.common import SymbolInfo
 
 
@@ -77,3 +79,143 @@ def test_replay_summary_reports_expectancy_and_drawdown():
     assert report["A"]["by_side"]["SHORT"]["net_r"] == -1.0
     assert report["A"]["by_side"]["SHORT"]["expectancy_r"] == -1.0
     assert report["HYBRID"]["net_r"] == 0.5
+
+
+
+class RepeatedSignalStrategy:
+    def __init__(self):
+        self.calls = 0
+
+    def evaluate(self, info, frame, features, ctx):
+        self.calls += 1
+        return SimpleNamespace(
+            side="LONG", atr=1.0, entry=100.0, sl=99.0,
+            tp1=101.5, tp2=102.0,
+        ), None
+
+
+def test_replay_uses_live_signal_levels_not_next_open(monkeypatch):
+    strategy = OneShotStrategy()
+    # These are the same close-based levels produced by Engine A.
+    def evaluate(info, frame, features, ctx):
+        if strategy.calls:
+            return None, "no_signal"
+        strategy.calls += 1
+        return SimpleNamespace(
+            side="LONG", atr=1.0, entry=100.0, sl=99.0,
+            tp1=101.5, tp2=102.0,
+        ), None
+
+    strategy.evaluate = evaluate
+    patch_replay(monkeypatch, strategy)
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05)
+    trades = replay.replay_symbol(info, fixture_frame(), engine_ids=["A"])
+    assert len(trades) == 1
+    # Next candle opens at 100.50, but live signal/tracker levels use 100.00.
+    assert trades[0]["entry"] == 100.0
+    assert trades[0]["stop"] == 99.0
+    assert trades[0]["exit_reason"] == "SL"
+    assert trades[0]["gross_r"] == -1.0
+
+
+def test_engine_a_replay_does_not_overlap_same_symbol_trades(monkeypatch):
+    strategy = RepeatedSignalStrategy()
+    patch_replay(monkeypatch, strategy)
+    index = pd.date_range("2026-12-01 09:15", periods=60, freq="5min", tz="Asia/Kolkata")
+    frame = pd.DataFrame({
+        "open":[100.0]*60, "high":[100.5]*60,
+        "low":[99.5]*60, "close":[100.0]*60, "volume":[1000.0]*60,
+    }, index=index)
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05)
+    trades = replay.replay_symbol(
+        info, frame, engine_ids=["A"],
+        config=replay.ReplayConfig(max_bars=2),
+    )
+    # No stop/target/EOD occurs in this shortened fixture. The first A
+    # signal therefore remains open and blocks all later same-session alerts.
+    assert trades == []
+    assert strategy.calls == 1
+
+
+
+def test_engine_a_directional_adx_quality_bands():
+    assert not ema_cross._directional_adx_profile_ok(1, 39.99)
+    assert ema_cross._directional_adx_profile_ok(1, 40.0)
+    assert ema_cross._directional_adx_profile_ok(1, 55.0)
+    assert not ema_cross._directional_adx_profile_ok(-1, 29.99)
+    assert ema_cross._directional_adx_profile_ok(-1, 30.0)
+    assert ema_cross._directional_adx_profile_ok(-1, 34.99)
+    assert not ema_cross._directional_adx_profile_ok(-1, 35.0)
+
+
+
+def test_candidate_positions_match_causal_prefilter_and_respect_sessions():
+    dates = np.array(["2026-12-01"] * 100, dtype=object)
+    dates[51:] = "2026-12-02"
+    signs = np.zeros(100)
+    signs[50:] = 1
+    signs[75:] = -1
+    context = (dates, signs)
+    expected = [
+        pos for pos in range(44, 99)
+        if replay._candidate_engines(pos, context)
+    ]
+    actual = replay._candidate_positions(context, 100).tolist()
+    assert actual == expected
+
+
+
+def test_engine_a_does_not_force_exit_after_replay_max_bars(monkeypatch):
+    class DelayedTarget:
+        def __init__(self):
+            self.calls = 0
+
+        def evaluate(self, info, frame, features, ctx):
+            self.calls += 1
+            if self.calls > 1:
+                return None, "no_signal"
+            return SimpleNamespace(
+                side="LONG", atr=1.0, entry=100.0, sl=99.0,
+                tp1=101.5, tp2=102.0,
+            ), None
+
+    strategy = DelayedTarget()
+    patch_replay(monkeypatch, strategy)
+    index = pd.date_range("2026-12-01 09:15", periods=60, freq="5min", tz="Asia/Kolkata")
+    frame = pd.DataFrame({
+        "open":[100.0]*60, "high":[100.5]*60,
+        "low":[99.5]*60, "close":[100.0]*60, "volume":[1000.0]*60,
+    }, index=index)
+    # TP1 and TP2 are touched only well after max_bars=2.
+    frame.iloc[55, frame.columns.get_loc("high")] = 102.5
+    frame.iloc[55, frame.columns.get_loc("low")] = 100.1
+    frame.iloc[55, frame.columns.get_loc("open")] = 100.2
+    frame.iloc[55, frame.columns.get_loc("close")] = 100.2
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05)
+    trades = replay.replay_symbol(
+        info, frame, engine_ids=["A"], config=replay.ReplayConfig(max_bars=2),
+    )
+    assert len(trades) == 1
+    assert trades[0]["exit_reason"] == "TP2"
+    assert trades[0]["bars_held"] > 2
+    assert trades[0]["gross_r"] == 1.75
+
+
+
+def test_engine_a_replay_uses_live_1515_session_end():
+    index = pd.date_range("2026-12-01 09:15", periods=75, freq="5min", tz="Asia/Kolkata")
+    frame = pd.DataFrame({
+        "open":[100.0]*75, "high":[100.5]*75,
+        "low":[99.5]*75, "close":[100.0]*75, "volume":[1000.0]*75,
+    }, index=index)
+    signal = SimpleNamespace(
+        side="LONG", atr=1.0, entry=100.0, sl=99.0,
+        tp1=101.5, tp2=102.0,
+    )
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05)
+    trade = replay._simulate_one(
+        signal, frame, 68, info, "A", replay.ReplayConfig(max_bars=2),
+    )
+    assert trade is not None
+    assert trade["exit_reason"] == "EOD"
+    assert trade["exit_bar_ts"] == index[71].isoformat()

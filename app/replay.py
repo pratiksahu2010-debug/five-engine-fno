@@ -1,8 +1,9 @@
 """Causal offline replay for the retained A and Hybrid signal engines.
 
 This is research-only. It never places orders and reports underlying-price R,
-not option-premium P&L. Signals are evaluated on completed bars and entered
-at the next completed bar's open.
+not option-premium P&L. Engine A levels are anchored to the completed signal
+bar close, matching live alerts and tracker outcomes; subsequent bars determine
+whether those fixed levels are reached.
 """
 from __future__ import annotations
 
@@ -153,8 +154,29 @@ def _candidate_engines(pos: int, context) -> set[str]:
     return set()
 
 
+def _candidate_positions(context, frame_length: int) -> np.ndarray:
+    """Return bars that can pass the causal fresh-cross prefilter."""
+    dates, signs = context
+    crossed_up = (signs[1:] > 0) & (signs[:-1] <= 0) & (dates[1:] == dates[:-1])
+    crossed_down = (signs[1:] < 0) & (signs[:-1] >= 0) & (dates[1:] == dates[:-1])
+    crossed = np.zeros(frame_length, dtype=bool)
+    crossed[1:] = crossed_up | crossed_down
+    candidate = crossed.copy()
+    candidate[1:] |= crossed[:-1] & (dates[1:] == dates[:-1])
+    candidate[2:] |= crossed[:-2] & (dates[2:] == dates[:-2])
+    positions = np.flatnonzero(candidate)
+    return positions[(positions >= 44) & (positions < frame_length - 1)]
+
+
 def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
                   info: SymbolInfo, engine_id: str, config: ReplayConfig) -> dict | None:
+    """Simulate the same close-based levels used by live outcome tracking.
+
+    Engine A alerts are built from the completed signal candle close. The replay
+    therefore uses those exact entry/SL/TP levels and begins monitoring on the
+    following candle, matching tracker.simulate(). Lightweight test strategies
+    without levels retain the legacy next-open fallback.
+    """
     entry_pos = signal_pos + 1
     if entry_pos >= len(frame):
         return None
@@ -165,62 +187,128 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
         return None
 
     side = 1 if signal.side == "LONG" else -1
-    entry = float(frame["open"].iloc[entry_pos])
-    atr = float(signal.atr)
-    if not math.isfinite(entry) or entry <= 0 or not math.isfinite(atr) or atr <= 0:
-        return None
-    raw_stop = entry - side * config.stop_atr * atr
-    stop = directional_round(raw_stop, info.tick, "down" if side > 0 else "up")
-    risk = abs(entry - stop)
-    if not math.isfinite(risk) or risk <= 0:
-        return None
-    target = directional_round(
-        entry + side * config.target_r * risk, info.tick,
-        "up" if side > 0 else "down",
+    # The live scanner calls tracker.simulate(..., session_end=15:15).
+    # Mirror that exact cutoff for Engine A; other engines keep ReplayConfig.
+    session_end = time(15, 15) if engine_id == "A" else config.session_end
+    has_live_levels = all(
+        hasattr(signal, name) and getattr(signal, name) is not None
+        for name in ("entry", "sl", "tp1", "tp2")
     )
-    last_pos = min(len(frame) - 1, entry_pos + config.max_bars - 1)
+    if has_live_levels:
+        entry = float(signal.entry)
+        stop = float(signal.sl)
+        target1 = float(signal.tp1)
+        target2 = float(signal.tp2)
+    else:
+        entry = float(frame["open"].iloc[entry_pos])
+        atr = float(signal.atr)
+        if not math.isfinite(entry) or entry <= 0 or not math.isfinite(atr) or atr <= 0:
+            return None
+        stop = directional_round(
+            entry - side * config.stop_atr * atr, info.tick,
+            "down" if side > 0 else "up",
+        )
+        risk_for_fallback = abs(entry - stop)
+        if not math.isfinite(risk_for_fallback) or risk_for_fallback <= 0:
+            return None
+        target1 = directional_round(
+            entry + side * config.target_r * risk_for_fallback, info.tick,
+            "up" if side > 0 else "down",
+        )
+        target2 = entry + side * 2.0 * risk_for_fallback
+
+    risk = abs(entry - stop)
+    if (not all(math.isfinite(value) for value in (entry, stop, target1, target2, risk))
+            or entry <= 0 or risk <= 0
+            or (side > 0 and not stop < entry < target1 < target2)
+            or (side < 0 and not stop > entry > target1 > target2)):
+        return None
+    r1, r2 = abs(target1 - entry) / risk, abs(target2 - entry) / risk
+    # Live Engine A is tracked until its stop, target, or session close.
+    # Keep the max-bars research timeout only for other engines.
+    last_pos = (len(frame) - 1 if engine_id == "A"
+                else min(len(frame) - 1, entry_pos + config.max_bars - 1))
     exit_price = None
     exit_ts = None
     exit_reason = None
     bars_held = 0
+    stage = "OPEN"
+    realized_r = 0.0
+
     for pos in range(entry_pos, last_pos + 1):
         ts = frame.index[pos]
         if ts.date() != signal_ts.date():
             break
         bar_end = ts + pd.Timedelta(minutes=config.candle_minutes)
-        if bar_end.time() > config.session_end:
+        if bar_end.time() > session_end:
             break
         bar = frame.iloc[pos]
         op, hi, lo, close = (float(bar[key]) for key in ("open", "high", "low", "close"))
         bars_held += 1
         hit_stop = lo <= stop if side > 0 else hi >= stop
-        hit_target = (hi >= target if side > 0 else lo <= target) if target is not None else False
+        if stage == "TP1":
+            hit_stop = lo <= entry if side > 0 else hi >= entry
+        hit_tp1 = (hi >= target1 if side > 0 else lo <= target1) if stage == "OPEN" else False
+        hit_tp2 = hi >= target2 if side > 0 else lo <= target2
+
+        # Stop-first resolution is deliberately conservative when OHLC cannot
+        # reveal whether a stop or target was touched first within the candle.
         if hit_stop:
-            exit_price = min(op, stop) if side > 0 else max(op, stop)
-            exit_ts, exit_reason = ts, "SL"
+            exit_price = (min(op, stop) if side > 0 else max(op, stop)) if stage == "OPEN" else entry
+            exit_ts, exit_reason = ts, "SL" if stage == "OPEN" else "TP1_BE"
+            if stage == "TP1":
+                # Match tracker.simulate(): breakeven on the remainder is
+                # credited at entry, even if OHLC cannot reveal gap path.
+                realized_r += 0.5 * r1
+            else:
+                realized_r = -1.0
             break
-        if hit_target:
-            exit_price = target
-            exit_ts, exit_reason = ts, "TP"
+
+        if stage == "OPEN" and hit_tp1:
+            realized_r = 0.5 * r1
+            stage = "TP1"
+            # If TP1 and the breakeven stop are both touched in this bar,
+            # resolve conservatively as breakeven for the remaining half.
+            hit_be = lo <= entry if side > 0 else hi >= entry
+            if hit_be:
+                exit_price, exit_ts, exit_reason = entry, ts, "TP1_BE"
+                break
+            if hit_tp2:
+                realized_r += 0.5 * r2
+                exit_price, exit_ts, exit_reason = target2, ts, "TP2"
+                break
+        elif stage == "TP1" and hit_tp2:
+            realized_r += 0.5 * r2
+            exit_price, exit_ts, exit_reason = target2, ts, "TP2"
             break
-        if bar_end.time() >= config.session_end or pos == last_pos:
+
+        if bar_end.time() >= session_end or (engine_id != "A" and pos == last_pos):
             exit_price = close
-            exit_ts, exit_reason = ts, "EOD" if bar_end.time() >= config.session_end else "TIME"
+            exit_ts = ts
+            exit_reason = "EOD" if bar_end.time() >= session_end else "TIME"
+            if stage == "OPEN":
+                realized_r = side * (close - entry) / risk
+            else:
+                realized_r += 0.5 * side * (close - entry) / risk
             break
 
     if exit_price is None or exit_ts is None:
         return None
-    gross_points = side * (exit_price - entry)
+    # Report a position-weighted equivalent so points/percent agree with R
+    # when TP1 books half and the remainder is managed independently.
+    gross_points = realized_r * risk
+    if not has_live_levels:
+        realized_r = side * (exit_price - entry) / risk
+        gross_points = side * (exit_price - entry)
     return {
         "engine": engine_id, "symbol": info.symbol, "side": signal.side,
         "signal_bar_ts": signal_ts.isoformat(), "entry_bar_ts": entry_ts.isoformat(),
-        "entry": entry, "stop": stop, "target": target,
+        "entry": entry, "stop": stop, "target": target1, "target2": target2,
         "exit_bar_ts": exit_ts.isoformat(), "exit": exit_price,
         "exit_reason": exit_reason, "bars_held": bars_held,
-        "signal_atr": atr, "risk_points": risk, "gross_points": gross_points,
-        "gross_r": gross_points / risk, "gross_return_pct": gross_points / entry * 100.0,
+        "signal_atr": float(signal.atr), "risk_points": risk, "gross_points": gross_points,
+        "gross_r": realized_r, "gross_return_pct": gross_points / entry * 100.0,
     }
-
 
 def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
                   engine_ids=None, config: ReplayConfig = ReplayConfig(),
@@ -239,31 +327,61 @@ def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
         if prefilter and {"ema9", "ema21"}.issubset(enriched.columns) else None
     )
     trades = []
-    for pos in range(44, len(enriched) - 1):
-        features = _features_at(enriched, pos, config.candle_minutes)
-        if features is None:
-            continue
-        if not (time(9, 20) <= features.bar_end.time() <= time(15, 0)):
+    # Engine A permits one live signal per underlying at a time. This mirrors
+    # the live scanner guard and prevents overlapping A trades from inflating replay.
+    a_active_until = None
+    positions = (
+        _candidate_positions(candidate_context, len(enriched))
+        if candidate_context is not None else range(44, len(enriched) - 1)
+    )
+    for pos in positions:
+        bar_end = enriched.index[pos] + pd.Timedelta(minutes=config.candle_minutes)
+        if not (time(9, 20) <= bar_end.time() <= time(15, 0)):
             continue
         candidates = (
             _candidate_engines(pos, candidate_context)
             if candidate_context is not None else set(selected)
         )
+        features = _features_at(enriched, pos, config.candle_minutes)
+        if features is None:
+            continue
         history = None
         for engine_id in selected:
+            if (engine_id == "A" and a_active_until is not None
+                    and enriched.index[pos] < a_active_until):
+                continue
             strategy = REPLAY_ENGINES[engine_id]
             if (candidate_context is not None
                     and strategy is _ORIGINAL_REPLAY_ENGINES.get(engine_id)
                     and engine_id not in candidates):
                 continue
             if history is None:
-                history = enriched.iloc[:pos + 1]
+                # Engine A's only history-dependent check is a fresh EMA cross
+                # within the current/previous two bars. Pass exactly that causal
+                # four-bar window instead of copying the entire session history
+                # for every candidate. Other engines retain their full history.
+                history = (
+                    enriched.iloc[max(0, pos - 3):pos + 1]
+                    if engine_id == "A" else enriched.iloc[:pos + 1]
+                )
             signal, _reason = strategy.evaluate(info, history, features, Ctx())
             if signal is None:
                 continue
             trade = _simulate_one(signal, frame, pos, info, engine_id, config)
             if trade is not None:
                 trades.append(trade)
+                if engine_id == "A":
+                    a_active_until = pd.Timestamp(trade["exit_bar_ts"])
+            elif engine_id == "A":
+                # The live tracker still considers a no-exit signal OPEN.
+                # Block further same-underlying entries for the rest of this
+                # session instead of silently permitting an overlap.
+                signal_day = enriched.index[pos].date()
+                same_day = np.flatnonzero(
+                    np.asarray([stamp.date() for stamp in enriched.index], dtype=object) == signal_day
+                )
+                if len(same_day):
+                    a_active_until = enriched.index[int(same_day[-1])]
     return sorted(trades, key=lambda item: (item["signal_bar_ts"], item["engine"], item["symbol"]))
 
 

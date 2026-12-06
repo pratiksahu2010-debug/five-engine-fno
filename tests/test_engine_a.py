@@ -26,9 +26,9 @@ def make_case(side=1, age=0):
         open=100.0, high=102.0, low=99.0, close=101.0 if side > 0 else 99.0,
         volume=1000.0, ema9=ema9[-1], ema21=ema21[-1], ema21_slope=0.2 * side,
         vwap=100.0, rsi=60.0 if side > 0 else 40.0, rsi_prev=50.0,
-        adx=30.0, adx_prev2=27.0, adx_max10=32.0,
+        adx=40.0 if side > 0 else 32.0, adx_prev2=27.0, adx_max10=42.0,
         pdi=30.0 if side > 0 else 10.0, mdi=10.0 if side > 0 else 30.0,
-        atr=1.0, atr_pct=0.99, rvol=1.6, crosses20=1, cross_age=age,
+        atr=1.0, atr_pct=0.99, rvol=1.6 if side > 0 else 0.8, crosses20=1, cross_age=age,
         body_frac=0.6, close_pos=0.8 if side > 0 else 0.2, range_atr=3.0,
     )
     return df, f, SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05)
@@ -66,12 +66,12 @@ def test_a_rejects_wrong_rsi_and_di():
 
 
 
-def test_a_rejects_long_when_adx_below_30():
+def test_a_rejects_long_when_adx_below_40():
     df, f, info = make_case(1, 0)
-    f.adx = 29.9
+    f.adx = 39.99
     signal, reason = evaluate(info, df, f, Ctx())
     assert signal is None
-    assert reason == "long_adx_min_30"
+    assert reason == "long_adx_min_40"
 
 
 def test_a_rejects_long_when_close_is_not_in_upper_20_percent():
@@ -89,20 +89,20 @@ def test_a_fails_closed_when_directional_indicators_are_missing():
 
 
 
-def test_a_accepts_short_at_base_adx_floor():
+def test_a_accepts_short_at_lower_adx_band_boundary():
     df, f, info = make_case(-1, 0)
-    f.adx = 20.0
+    f.adx = 30.0
     signal, reason = evaluate(info, df, f, Ctx())
     assert reason is None
     assert signal is not None and signal.side == "SHORT"
 
 
-def test_a_rejects_short_below_base_adx_floor():
+def test_a_rejects_short_below_directional_adx_band():
     df, f, info = make_case(-1, 0)
-    f.adx = 19.99
+    f.adx = 29.99
     signal, reason = evaluate(info, df, f, Ctx())
     assert signal is None
-    assert reason == "adx_min"
+    assert reason == "short_adx_band_30_35"
 
 
 def test_a_short_rsi_band_is_inclusive_and_directional():
@@ -140,3 +140,40 @@ def test_a_rejects_cross_from_previous_session():
     signal, reason = evaluate(info, df, f, Ctx())
     assert signal is None
     assert reason == "fresh_cross_missing"
+
+
+
+def test_a_rejects_short_at_upper_adx_band_boundary():
+    df, f, info = make_case(-1, 0)
+    f.adx = 35.0
+    signal, reason = evaluate(info, df, f, Ctx())
+    assert signal is None
+    assert reason == "short_adx_band_30_35"
+
+
+
+def test_a_rejects_short_below_global_adx_floor():
+    df, f, info = make_case(-1, 0)
+    f.adx = 19.99
+    signal, reason = evaluate(info, df, f, Ctx())
+    assert signal is None
+    assert reason == "adx_min"
+
+
+
+def test_a_short_rvol_quality_band_boundaries():
+    from app.signal_engines.ema_cross import _short_rvol_profile_ok
+
+    assert not _short_rvol_profile_ok(0.4999)
+    assert _short_rvol_profile_ok(0.5)
+    assert _short_rvol_profile_ok(1.1999)
+    assert not _short_rvol_profile_ok(1.2)
+    assert not _short_rvol_profile_ok(float("nan"))
+
+
+def test_a_rejects_short_outside_rvol_quality_band():
+    df, f, info = make_case(-1, 0)
+    f.rvol = 1.2
+    signal, reason = evaluate(info, df, f, Ctx())
+    assert signal is None
+    assert reason == "short_rvol_0_5_to_1_2"
