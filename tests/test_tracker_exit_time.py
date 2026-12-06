@@ -58,7 +58,7 @@ def test_eod_exit_time_is_session_cutoff_candle_close():
     status, result, exit_at = simulate_with_exit_time(row, frame, time(15, 15))
 
     assert status == "EOD"
-    assert result == 0.2
+    assert abs(result - 0.2) < 1e-9
     assert exit_at == pd.Timestamp("2026-12-01 15:15", tz=IST).to_pydatetime()
 
 
