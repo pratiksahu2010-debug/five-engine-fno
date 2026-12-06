@@ -529,11 +529,29 @@ class Engine:
                 log.warning("option premium tracking REST fallback failed: %s", type(exc).__name__)
 
         updates = {}
+        observations = []
         for row, key, old_slot, slot, label in keyed:
             raw = snapshots.get(key)
             if raw is None:
                 continue
             metrics = snapshot_metrics(raw)
+            quote_timestamp = metrics.get("quote_timestamp")
+            if quote_timestamp is not None and metrics.get("quote_age_sec") is not None:
+                observations.append({
+                    "signal_id": row["id"], "module": row.get("module"),
+                    "symbol": row.get("symbol"), "side": row.get("side"),
+                    "underlying_entry": row.get("entry"),
+                    "moneyness": label or ("OTM" if slot == "otm_research" else "PRIMARY"),
+                    "candidate_status": old_slot.get("status", "OBSERVATION_ONLY"),
+                    "instrument_key": key, "quote_timestamp": quote_timestamp,
+                    "bid": metrics.get("bid"), "ask": metrics.get("ask"), "ltp": metrics.get("ltp"),
+                    "bid_qty": metrics.get("bid_qty"), "ask_qty": metrics.get("ask_qty"),
+                    "volume": metrics.get("volume"), "open_interest": metrics.get("oi"),
+                    "spread_pct": metrics.get("spread_pct"), "quote_age_sec": metrics.get("quote_age_sec"),
+                    "implied_volatility": metrics.get("implied_volatility"),
+                    "delta": metrics.get("delta"), "gamma": metrics.get("gamma"),
+                    "theta": metrics.get("theta"), "vega": metrics.get("vega"),
+                })
             root = updates.setdefault(row["id"], copy.deepcopy(tracking_by_id[row["id"]]))
             if slot == "primary":
                 updated = update_option_tracking(root, metrics, config.OPTION_MAX_QUOTE_AGE_SEC)
@@ -557,6 +575,13 @@ class Engine:
                 )
                 updated_nested["status"] = "OBSERVATION_ONLY"
                 root["otm_research"] = updated_nested
+
+        if observations:
+            try:
+                self.store.add_option_quote_observations(observations)
+            except Exception:
+                diag["rejects"]["option_quote_observation_storage_error"] += 1
+                log.exception("could not persist timestamped option quote observations")
 
         for row in rows:
             updated = updates.get(row.get("id"))
