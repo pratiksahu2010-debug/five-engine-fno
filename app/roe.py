@@ -141,6 +141,13 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
     instrument_key = state.get("instrument_key")
     candidates = []
     for quote in quote_rows or []:
+        # The exporter already groups by signal_id; keep this guard here too so
+        # direct callers cannot accidentally pass another signal's quote tape.
+        quote_signal_id = quote.get("signal_id")
+        signal_id = signal.get("id")
+        if (signal_id is not None and quote_signal_id is not None
+                and str(quote_signal_id) != str(signal_id)):
+            continue
         if instrument_key and quote.get("instrument_key") != instrument_key:
             continue
         # The order-book receipt time, not a later LTP/stream update, must
