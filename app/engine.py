@@ -697,8 +697,8 @@ class Engine:
                 except Exception:
                     log.exception("could not batch-load open signals for engine %s", module_id)
                     open_rows = []
-                if self.option_quote_sampler is not None:
-                    self.option_quote_sampler.sync_open_signals(open_rows, module=module_id, now=now)
+                if self.option_quote_sampler is not None and module_id == "A":
+                    self.option_quote_sampler.sync_open_signals(open_rows, module="A", now=now)
                 open_by_symbol = {}
                 for open_row in open_rows:
                     open_by_symbol.setdefault(open_row.get("symbol", ""), []).append(open_row)
