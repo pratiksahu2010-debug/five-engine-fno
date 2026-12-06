@@ -584,11 +584,18 @@ class Engine:
                 root["otm_research"] = updated_nested
 
         if observations:
-            try:
-                self.store.add_option_quote_observations(observations)
-            except Exception:
-                diag["rejects"]["option_quote_observation_storage_error"] += 1
-                log.exception("could not persist timestamped option quote observations")
+            recorder = getattr(self.store, "add_option_quote_observations", None)
+            if callable(recorder):
+                try:
+                    recorder(observations)
+                except Exception:
+                    rejects = diag.setdefault("rejects", {})
+                    rejects["option_quote_observation_storage_error"] = (
+                        rejects.get("option_quote_observation_storage_error", 0) + 1
+                    )
+                    log.exception("could not persist timestamped option quote observations")
+            else:
+                log.debug("option quote tape unavailable on this store; skipping research observations")
 
         for row in rows:
             updated = updates.get(row.get("id"))
