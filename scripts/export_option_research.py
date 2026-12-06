@@ -33,8 +33,10 @@ COLUMNS = [
 
 ROE_COLUMNS = [
     "signal_id", "module", "symbol", "side", "signal_status", "closed_at",
-    "roe_status", "moneyness", "instrument_key", "entry_premium", "entry_source",
-    "exit_bid", "exit_quote_timestamp", "exit_quote_delay_sec",
+    "roe_status", "roe_type", "price_basis", "moneyness", "instrument_key",
+    "entry_premium", "entry_source", "exit_bid", "exit_quote_timestamp",
+    "exit_quote_delay_sec", "fee_schedule_status", "fee_schedule_note",
+    "cost_breakdown_completeness",
     "gross_pnl_per_unit", "gross_roe_pct", "cost_per_unit", "cost_basis",
     "net_pnl_per_unit", "net_roe_pct", "quantity", "quantity_basis",
     "capital_deployed_rupees", "net_pnl_rupees", "brokerage_rupees",
