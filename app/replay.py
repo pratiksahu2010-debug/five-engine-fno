@@ -311,15 +311,21 @@ def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
     # the live scanner guard and prevents overlapping A trades from inflating replay.
     a_active_until = None
     for pos in range(44, len(enriched) - 1):
-        features = _features_at(enriched, pos, config.candle_minutes)
-        if features is None:
-            continue
-        if not (time(9, 20) <= features.bar_end.time() <= time(15, 0)):
+        bar_end = enriched.index[pos] + pd.Timedelta(minutes=config.candle_minutes)
+        if not (time(9, 20) <= bar_end.time() <= time(15, 0)):
             continue
         candidates = (
             _candidate_engines(pos, candidate_context)
             if candidate_context is not None else set(selected)
         )
+        # The prefilter is a causal EMA-cross mask. If none of the selected
+        # engines can possibly trigger on this bar, avoid constructing all
+        # indicator Features and validating a 45-bar window unnecessarily.
+        if candidate_context is not None and not (set(selected) & candidates):
+            continue
+        features = _features_at(enriched, pos, config.candle_minutes)
+        if features is None:
+            continue
         history = None
         for engine_id in selected:
             if (engine_id == "A" and a_active_until is not None
