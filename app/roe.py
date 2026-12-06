@@ -256,8 +256,9 @@ def summarize_net_roe(rows):
             else (None if gross_profit == 0 else "inf")
         ) if capital_rows else None,
         "cost_basis": (
-            "ACTUAL_RECONCILED" if any(row.get("cost_basis") == "ACTUAL_RECONCILED"
-                                       for row in calculated) else "ESTIMATED"
+            "MIXED_ACTUAL_AND_UPSTOX_ESTIMATE"
+            if len({row.get("cost_basis") for row in calculated}) > 1
+            else next(iter({row.get("cost_basis") for row in calculated}), None)
         ) if calculated else None,
         "portfolio_roe_note": (
             "Capital-turnover-weighted trade ROE, not account-level portfolio ROE; "
