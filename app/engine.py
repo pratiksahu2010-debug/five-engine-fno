@@ -429,6 +429,7 @@ class Engine:
         if not OPTION_PREMIUM_TRACKING or not rows:
             return
         keyed = []
+        tracking_by_id = {}
         for row in rows:
             tracking = row.get("option_tracking") or {}
             if isinstance(tracking, str):
@@ -437,6 +438,7 @@ class Engine:
                     tracking = json.loads(tracking)
                 except Exception:
                     tracking = {}
+            tracking_by_id[row["id"]] = tracking
             primary_key = tracking.get("instrument_key")
             if primary_key:
                 keyed.append((row, primary_key, tracking, "primary"))
@@ -484,13 +486,13 @@ class Engine:
                 continue
             metrics = snapshot_metrics(raw)
             if slot == "primary":
-                root = updates.setdefault(row["id"], dict(row.get("option_tracking") or {}))
+                root = updates.setdefault(row["id"], dict(tracking_by_id[row["id"]]))
                 updated = update_option_tracking(root, metrics, config.OPTION_MAX_QUOTE_AGE_SEC)
                 if updated != root:
                     root.clear()
                     root.update(updated)
             else:
-                root = updates.setdefault(row["id"], dict(row.get("option_tracking") or {}))
+                root = updates.setdefault(row["id"], dict(tracking_by_id[row["id"]]))
                 old_nested = root.get("otm_research") or old_slot
                 updated_nested = update_option_tracking(
                     old_nested, metrics, config.OPTION_MAX_QUOTE_AGE_SEC,
