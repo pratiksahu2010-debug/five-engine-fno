@@ -35,3 +35,17 @@ The current engine calls quote tracking for open signals. Therefore the tape
 captures while a signal is open; it does not yet promise a post-close observation
 window. Upstox standard-account quote availability and freshness determine what
 is captured. This is forward collection, not historical option-chain recovery.
+
+
+## Export
+
+After the quote-tape schema migration has been applied by an approved deployment,
+run the read-only exporter:
+
+```bash
+DATABASE_URL='your-Neon-connection-string' python scripts/export_option_research.py
+```
+
+It writes the contract summary CSV and a separate
+`engine_a_option_research_quote_tape.csv` containing the timestamped raw
+observations. The script performs SELECT queries only.
