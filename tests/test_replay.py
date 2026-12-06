@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from datetime import time
 
 import pandas as pd
 import numpy as np
@@ -6,6 +7,7 @@ import numpy as np
 import app.replay as replay
 from app.signal_engines import ema_cross
 from app.common import SymbolInfo
+from app.tracker import LIVE_SESSION_END, simulate_with_exit_time
 
 
 class OneShotStrategy:
@@ -219,3 +221,61 @@ def test_engine_a_replay_uses_live_1515_session_end():
     assert trade is not None
     assert trade["exit_reason"] == "EOD"
     assert trade["exit_bar_ts"] == index[71].isoformat()
+
+
+
+def test_hybrid_replay_does_not_force_exit_after_max_bars():
+    index = pd.date_range("2026-12-01 09:15", periods=60, freq="5min", tz="Asia/Kolkata")
+    frame = pd.DataFrame({
+        "open": [100.0] * 60, "high": [100.5] * 60,
+        "low": [99.5] * 60, "close": [100.0] * 60, "volume": [1000.0] * 60,
+    }, index=index)
+    # The second target is reached far beyond max_bars=2.
+    frame.iloc[55, frame.columns.get_loc("high")] = 102.5
+    frame.iloc[55, frame.columns.get_loc("low")] = 100.1
+    frame.iloc[55, frame.columns.get_loc("open")] = 100.2
+    frame.iloc[55, frame.columns.get_loc("close")] = 100.2
+    signal = SimpleNamespace(
+        side="LONG", atr=1.0, entry=100.0, sl=99.0, tp1=101.5, tp2=102.0,
+    )
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05)
+
+    trade = replay._simulate_one(
+        signal, frame, 0, info, "HYBRID",
+        replay.ReplayConfig(max_bars=2, session_end=time(15, 30)),
+    )
+
+    assert trade is not None
+    assert trade["exit_reason"] == "TP2"
+    assert trade["bars_held"] > 2
+    assert trade["gross_r"] == 1.75
+
+
+def test_hybrid_replay_uses_same_1515_cutoff_and_confirmation_time_as_live_tracker():
+    index = pd.date_range("2026-12-01 09:15", periods=75, freq="5min", tz="Asia/Kolkata")
+    frame = pd.DataFrame({
+        "open": [100.0] * 75, "high": [100.5] * 75,
+        "low": [99.5] * 75, "close": [100.0] * 75, "volume": [1000.0] * 75,
+    }, index=index)
+    signal = SimpleNamespace(
+        side="LONG", atr=1.0, entry=100.0, sl=99.0, tp1=101.5, tp2=102.0,
+    )
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05)
+    config = replay.ReplayConfig(max_bars=2, session_end=time(15, 30))
+
+    trade = replay._simulate_one(signal, frame, 68, info, "HYBRID", config)
+    row = {
+        "side": "LONG", "entry": 100.0, "sl": 99.0,
+        "tp1": 101.5, "tp2": 102.0, "bar_ts": index[68],
+    }
+    live_status, live_r, live_exit_at = simulate_with_exit_time(
+        row, frame, LIVE_SESSION_END, candle_min=config.candle_minutes,
+    )
+
+    assert trade is not None
+    assert trade["exit_reason"] == "EOD"
+    assert trade["exit_bar_ts"] == index[71].isoformat()
+    assert trade["exit_confirmation_ts"] == index[72].isoformat()
+    assert live_status == "EOD"
+    assert trade["gross_r"] == live_r
+    assert pd.Timestamp(trade["exit_confirmation_ts"]) == pd.Timestamp(live_exit_at)
