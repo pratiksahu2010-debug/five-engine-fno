@@ -112,6 +112,7 @@ class OptionQuoteSampler:
                 for label, candidate in signal["candidates"].items()
             ]
         observations = []
+        sample_marks = []
         for signal, label, instrument_key, candidate_status in work:
             try:
                 raw = self.market_stream.quote(instrument_key)
@@ -133,7 +134,6 @@ class OptionQuoteSampler:
                 with self._lock:
                     if received_stamp_ms <= self._last_sample.get(sample_key, 0):
                         continue
-                    self._last_sample[sample_key] = received_stamp_ms
                 bid = raw.get("bid")
                 ask = raw.get("ask")
                 try:
@@ -176,6 +176,7 @@ class OptionQuoteSampler:
                     "theta": raw.get("theta"),
                     "vega": raw.get("vega"),
                 })
+                sample_marks.append((sample_key, received_stamp_ms))
             except Exception:
                 log.exception("option quote sampling failed for %s", instrument_key)
                 with self._lock:
@@ -190,6 +191,10 @@ class OptionQuoteSampler:
         try:
             inserted = int(recorder(observations) or 0)
             with self._lock:
+                for sample_key, received_stamp_ms in sample_marks:
+                    self._last_sample[sample_key] = max(
+                        received_stamp_ms, self._last_sample.get(sample_key, 0)
+                    )
                 self.samples_written += inserted
             return inserted
         except Exception:
