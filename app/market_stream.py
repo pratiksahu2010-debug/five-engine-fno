@@ -346,6 +346,11 @@ class UpstoxMarketStream:
                 "ask": None,
                 "bid_qty": None,
                 "ask_qty": None,
+                "implied_volatility": None,
+                "delta": None,
+                "gamma": None,
+                "theta": None,
+                "vega": None,
             }
             if market_body is not None:
                 quote["volume"] = int(market_body.vtt)
@@ -356,6 +361,11 @@ class UpstoxMarketStream:
                     quote["ask"] = float(levels[0].askP)
                     quote["bid_qty"] = int(levels[0].bidQ)
                     quote["ask_qty"] = int(levels[0].askQ)
+                quote["implied_volatility"] = float(market_body.iv)
+                quote["delta"] = float(market_body.optionGreeks.delta)
+                quote["gamma"] = float(market_body.optionGreeks.gamma)
+                quote["theta"] = float(market_body.optionGreeks.theta)
+                quote["vega"] = float(market_body.optionGreeks.vega)
             elif first_level_body is not None:
                 quote["volume"] = int(first_level_body.vtt)
                 quote["oi"] = float(first_level_body.oi)
@@ -363,6 +373,11 @@ class UpstoxMarketStream:
                 quote["ask"] = float(first_level_body.firstDepth.askP)
                 quote["bid_qty"] = int(first_level_body.firstDepth.bidQ)
                 quote["ask_qty"] = int(first_level_body.firstDepth.askQ)
+                quote["implied_volatility"] = float(first_level_body.iv)
+                quote["delta"] = float(first_level_body.optionGreeks.delta)
+                quote["gamma"] = float(first_level_body.optionGreeks.gamma)
+                quote["theta"] = float(first_level_body.optionGreeks.theta)
+                quote["vega"] = float(first_level_body.optionGreeks.vega)
             updates[key] = quote
 
         with self._lock:
@@ -376,7 +391,10 @@ class UpstoxMarketStream:
                 if previous_ts > 0 and incoming_ts < previous_ts:
                     continue
                 if previous is not None:
-                    market_fields = ("ltp", "bid", "ask", "bid_qty", "ask_qty", "volume", "oi")
+                    market_fields = (
+                        "ltp", "bid", "ask", "bid_qty", "ask_qty", "volume", "oi",
+                        "implied_volatility", "delta", "gamma", "theta", "vega",
+                    )
                     if all(previous.get(field) == quote.get(field) for field in market_fields):
                         continue
                 self._quotes[key] = quote
