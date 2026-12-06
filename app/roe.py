@@ -107,8 +107,14 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
         return {"roe_status": "NO_SELECTED_CONTRACT", "moneyness": moneyness}
 
     entry = _number(state.get("entry_price"))
-    if entry is None or entry <= 0:
-        return {"roe_status": "NO_FRESH_ENTRY_QUOTE", "moneyness": moneyness}
+    entry_ask_qty = _number(state.get("entry_ask_qty"))
+    if (entry is None or entry <= 0 or state.get("entry_source") != "ASK"
+            or entry_ask_qty is None or entry_ask_qty <= 0):
+        return {
+            "roe_status": "NO_FRESH_ENTRY_QUOTE",
+            "moneyness": moneyness,
+            "reason": "fresh positive-quantity ask is required for entry",
+        }
 
     closed_at = _timestamp(signal.get("closed_at"))
     if closed_at is None:
@@ -129,7 +135,9 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
         # Exit marks are executable bid-side marks, so require a fresh book.
         book_age = _number(quote.get("book_quote_age_sec"))
         bid = _number(quote.get("bid"))
-        if book_age is None or book_age < 0 or book_age > 20 or bid is None or bid <= 0:
+        bid_qty = _number(quote.get("bid_qty"))
+        if (book_age is None or book_age < 0 or book_age > 20
+                or bid is None or bid <= 0 or bid_qty is None or bid_qty <= 0):
             continue
         candidates.append((delay, stamp, bid, quote))
     if not candidates:
