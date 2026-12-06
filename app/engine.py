@@ -332,10 +332,18 @@ class Engine:
             diag["rejects"]["option_unavailable"] += 1
             return False
         option_keys_to_add = [sig.option.get("_key")]
-        otm_observation = sig.option.get("otm_research")
-        if isinstance(otm_observation, dict):
-            option_keys_to_add.append(otm_observation.get("instrument_key"))
-        option_keys_to_add = [key for key in option_keys_to_add if key]
+        contract_candidates = sig.option.get("contract_candidates") or {}
+        if isinstance(contract_candidates, dict):
+            option_keys_to_add.extend(
+                candidate.get("instrument_key")
+                for candidate in contract_candidates.values()
+                if isinstance(candidate, dict)
+            )
+        else:
+            otm_observation = sig.option.get("otm_research")
+            if isinstance(otm_observation, dict):
+                option_keys_to_add.append(otm_observation.get("instrument_key"))
+        option_keys_to_add = list(dict.fromkeys(key for key in option_keys_to_add if key))
         if option_keys_to_add and self.market_stream is not None:
             missing_keys = [key for key in option_keys_to_add if key not in self._stream_keys]
             if missing_keys:
