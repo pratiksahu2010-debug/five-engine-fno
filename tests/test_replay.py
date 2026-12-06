@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pandas as pd
 
 import app.replay as replay
+from app.signal_engines import ema_cross
 from app.common import SymbolInfo
 
 
@@ -132,3 +133,14 @@ def test_engine_a_replay_does_not_overlap_same_symbol_trades(monkeypatch):
     assert len(trades) >= 2
     for previous, current in zip(trades, trades[1:]):
         assert pd.Timestamp(current["signal_bar_ts"]) >= pd.Timestamp(previous["exit_bar_ts"])
+
+
+
+def test_engine_a_directional_adx_quality_bands():
+    assert not ema_cross._directional_adx_profile_ok(1, 39.99)
+    assert ema_cross._directional_adx_profile_ok(1, 40.0)
+    assert ema_cross._directional_adx_profile_ok(1, 55.0)
+    assert not ema_cross._directional_adx_profile_ok(-1, 29.99)
+    assert ema_cross._directional_adx_profile_ok(-1, 30.0)
+    assert ema_cross._directional_adx_profile_ok(-1, 34.99)
+    assert not ema_cross._directional_adx_profile_ok(-1, 35.0)
