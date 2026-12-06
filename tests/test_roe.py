@@ -20,6 +20,7 @@ def signal(closed_at="2026-12-01T10:00:00+05:30", costs=None):
                     "instrument_key": "ITM_KEY",
                     "entry_price": 200.0,
                     "entry_source": "ASK",
+                    "entry_ask_qty": 10,
                     "estimated_total_cost_pct": 0.5,
                     "lot_size": 50,
                 },
@@ -40,6 +41,7 @@ def quote(key, stamp, bid, age=1):
         "quote_timestamp": stamp,
         "quote_received_at": stamp,
         "bid": bid,
+        "bid_qty": 10,
         "ask": bid + 0.2,
         "quote_age_sec": age,
         "book_quote_age_sec": age,
@@ -114,3 +116,23 @@ def test_net_roe_summary_separates_unknown_trades_and_rupee_weighted_return():
     assert report["total_capital_deployed_rupees"] == 15000.0
     assert report["total_net_pnl_rupees"] == 650.0
     assert report["capital_turnover_weighted_net_roe_pct"] == 4.3333
+
+
+def test_net_roe_rejects_missing_or_zero_exit_bid_quantity():
+    missing = quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)
+    missing.pop("bid_qty")
+    assert calculate_net_option_roe(signal(), [missing])["roe_status"] == "NO_FRESH_EXIT_BID"
+
+    zero = quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)
+    zero["bid_qty"] = 0
+    assert calculate_net_option_roe(signal(), [zero])["roe_status"] == "NO_FRESH_EXIT_BID"
+
+
+def test_net_roe_rejects_entry_without_positive_ask_quantity():
+    missing = signal()
+    missing["option_tracking"]["contract_research"]["ITM"].pop("entry_ask_qty")
+    assert calculate_net_option_roe(missing, [])["roe_status"] == "NO_FRESH_ENTRY_QUOTE"
+
+    zero = signal()
+    zero["option_tracking"]["contract_research"]["ITM"]["entry_ask_qty"] = 0
+    assert calculate_net_option_roe(zero, [])["roe_status"] == "NO_FRESH_ENTRY_QUOTE"
