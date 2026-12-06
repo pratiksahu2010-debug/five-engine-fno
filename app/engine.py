@@ -819,13 +819,9 @@ class Engine:
                         continue
                     self._persist_and_notify(signal, now, diag)
                 self._track_option_quotes(module_open_rows, diag)
-                # Sync again after outcome tracking so a signal closed in this
-                # cycle is marked closed immediately and its final option bid
-                # can be sampled for net-ROE reporting.
-                if self.option_quote_sampler is not None and module_id in ("A", "HYBRID"):
-                    self.option_quote_sampler.sync_open_signals(
-                        module_open_rows, module=module_id, now=now
-                    )
+                # Closed signals are marked individually by _track_open with
+                # their persisted candle-confirmation timestamp. Do not sync
+                # this partial per-symbol list as a complete open-signal snapshot.
                 diag["evaluate_seconds"] = round(_time.monotonic() - evaluate_started, 3)
                 diag["duration_seconds"] = round(_time.monotonic() - started, 3)
                 output[module_id] = diag
