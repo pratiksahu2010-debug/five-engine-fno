@@ -72,3 +72,14 @@ def test_sampler_rejects_stale_or_untimestamped_quotes():
     }], now=now)
     assert sampler.sample_once(now=now) == 0
     assert store.rows == []
+
+def test_syncing_hybrid_rows_does_not_close_engine_a_observations():
+    store = Store()
+    sampler = OptionQuoteSampler(SimpleNamespace(quote=lambda _key: None), store)
+    now = datetime(2026, 12, 7, 4, 0, tzinfo=timezone.utc)
+    sampler.sync_open_signals([{
+        "id": 1, "module": "A",
+        "option_tracking": {"instrument_key": "A_KEY"},
+    }], module="A", now=now)
+    sampler.sync_open_signals([], module="HYBRID", now=now)
+    assert sampler.diagnostics()["tracked_signals"] == 1
