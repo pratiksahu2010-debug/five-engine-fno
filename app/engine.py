@@ -302,8 +302,8 @@ class Engine:
             otm_metrics = metrics_by_key.get(otm.key)
             if otm_metrics is None:
                 otm_metrics = metrics_for(otm)
-            # This contract is recorded for comparison only. It is never selected,
-            # subscribed for premium tracking, or used to determine signal levels.
+            # This contract is observed for comparison only. It is never selected
+            # as the primary alert contract or used to determine signal levels.
             otm_research = {
                 "status": "OBSERVATION_ONLY",
                 "instrument_key": otm.key,
