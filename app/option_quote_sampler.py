@@ -102,7 +102,7 @@ class OptionQuoteSampler:
                         self._last_sample.pop(key, None)
 
     def sample_once(self, now: datetime | None = None) -> int:
-        """Persist only new exchange-timestamped quotes; return inserted row count."""
+        """Persist new feed observations with independent trade and book timestamps."""
         now = now or datetime.now(timezone.utc)
         with self._lock:
             work = [
@@ -121,6 +121,8 @@ class OptionQuoteSampler:
                 trade_stamp_ms = int(raw.get("exchange_ts_ms") or 0)
                 received_stamp_ms = int(raw.get("received_at_ms") or 0)
                 book_received_stamp_ms = int(raw.get("book_received_at_ms") or 0)
+                if book_received_stamp_ms > received_stamp_ms:
+                    book_received_stamp_ms = 0
                 ltp = float(raw.get("ltp") or 0)
                 if trade_stamp_ms <= 0 or received_stamp_ms <= 0 or ltp <= 0:
                     continue
