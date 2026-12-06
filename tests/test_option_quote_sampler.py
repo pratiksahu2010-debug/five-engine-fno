@@ -83,3 +83,17 @@ def test_syncing_hybrid_rows_does_not_close_engine_a_observations():
     }], module="A", now=now)
     sampler.sync_open_signals([], module="HYBRID", now=now)
     assert sampler.diagnostics()["tracked_signals"] == 1
+
+def test_sampler_rejects_future_dated_quotes():
+    now = datetime(2026, 12, 7, 4, 0, tzinfo=timezone.utc)
+    future_ms = int((now.timestamp() + 30) * 1000)
+    stream = SimpleNamespace(quote=lambda _key: {
+        "exchange_ts_ms": future_ms, "ltp": 10, "bid": 9.9, "ask": 10.1
+    })
+    store = Store()
+    sampler = OptionQuoteSampler(stream, store, max_quote_age_sec=20)
+    sampler.sync_open_signals([{
+        "id": 4, "option_tracking": {"instrument_key": "OPTION_KEY"}
+    }], now=now)
+    assert sampler.sample_once(now=now) == 0
+    assert store.rows == []
