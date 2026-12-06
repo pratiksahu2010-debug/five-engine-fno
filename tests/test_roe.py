@@ -114,3 +114,54 @@ def test_net_roe_summary_separates_unknown_trades_and_rupee_weighted_return():
     assert report["total_capital_deployed_rupees"] == 15000.0
     assert report["total_net_pnl_rupees"] == 650.0
     assert report["capital_turnover_weighted_net_roe_pct"] == 4.3333
+
+
+def test_actual_itemized_costs_are_summed_when_total_is_absent():
+    row = calculate_net_option_roe(signal(costs={
+        "quantity": 50,
+        "brokerage_rupees": 20,
+        "exchange_charges_rupees": 10,
+        "stt_rupees": 15,
+        "stamp_duty_rupees": 3,
+        "sebi_charges_rupees": 1,
+        "ipft_charges_rupees": 0.1,
+        "gst_rupees": 5,
+        "other_fees_rupees": 2,
+        "slippage_rupees": 4,
+    }), [quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)])
+    assert row["cost_basis"] == "ACTUAL_RECONCILED"
+    assert row["cost_breakdown_status"] == "ITEMIZED"
+    assert row["total_cost_rupees"] == 60.1
+    assert row["net_pnl_rupees"] == 939.9
+
+
+def test_quantity_only_actual_record_does_not_become_zero_cost():
+    row = calculate_net_option_roe(
+        signal(costs={"quantity": 50}),
+        [quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)],
+    )
+    assert row["cost_basis"] == "UPSTOX_NSE_ESTIMATE"
+    assert row["cost_breakdown_status"] == "ESTIMATED"
+    assert row["total_cost_rupees"] > 0
+
+
+def test_partial_actual_itemized_costs_are_not_mistaken_for_complete_reconciliation():
+    row = calculate_net_option_roe(signal(costs={
+        "quantity": 50,
+        "brokerage_rupees": 20,
+        "exchange_charges_rupees": 10,
+        "stt_rupees": 15,
+    }), [quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)])
+    assert row["cost_basis"] == "UPSTOX_NSE_ESTIMATE"
+    assert row["cost_breakdown_status"] == "ESTIMATED"
+
+
+def test_actual_total_without_itemized_components_does_not_fabricate_zero_breakdown():
+    row = calculate_net_option_roe(signal(costs={
+        "quantity": 50,
+        "total_cost_rupees": 100,
+    }), [quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)])
+    assert row["cost_basis"] == "ACTUAL_RECONCILED"
+    assert row["cost_breakdown_status"] == "TOTAL_ONLY"
+    assert row["total_cost_rupees"] == 100.0
+    assert row["exchange_charges_rupees"] is None
