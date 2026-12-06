@@ -1261,7 +1261,7 @@ class PostgresStore(MemoryStore):
                     instrument_key,quote_timestamp,quote_received_at,exchange_trade_timestamp,bid,ask,ltp,bid_qty,ask_qty,volume,open_interest,
                     spread_pct,quote_age_sec,implied_volatility,delta,gamma,theta,vega)
                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                   ON CONFLICT (signal_id,instrument_key,quote_received_at) DO NOTHING
+                   ON CONFLICT (signal_id,instrument_key,quote_received_at) WHERE quote_received_at IS NOT NULL DO NOTHING
                    RETURNING signal_id""",
                 (item["signal_id"],item.get("module"),item.get("symbol"),item.get("side"),
                  item.get("underlying_entry"),item.get("moneyness"),item.get("candidate_status"),
