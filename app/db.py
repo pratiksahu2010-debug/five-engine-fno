@@ -344,6 +344,10 @@ MIGRATIONS = (
             ON option_quote_observations (signal_id, instrument_key, quote_received_at)
             WHERE quote_received_at IS NOT NULL;
     """),
+    (12, "option_book_receipt_timestamps", """
+        ALTER TABLE option_quote_observations ADD COLUMN IF NOT EXISTS book_received_at TIMESTAMPTZ;
+        ALTER TABLE option_quote_observations ADD COLUMN IF NOT EXISTS book_quote_age_sec DOUBLE PRECISION;
+    """),
     (9, "actor_cqrs_event_store", """
         CREATE TABLE IF NOT EXISTS domain_events (
             event_id TEXT PRIMARY KEY,
@@ -1247,16 +1251,16 @@ class PostgresStore(MemoryStore):
             row = self._run(
                 """INSERT INTO option_quote_observations
                    (signal_id,module,symbol,side,underlying_entry,moneyness,candidate_status,
-                    instrument_key,quote_timestamp,quote_received_at,exchange_trade_timestamp,bid,ask,ltp,bid_qty,ask_qty,volume,open_interest,
+                    instrument_key,quote_timestamp,quote_received_at,exchange_trade_timestamp,book_received_at,book_quote_age_sec,bid,ask,ltp,bid_qty,ask_qty,volume,open_interest,
                     spread_pct,quote_age_sec,implied_volatility,delta,gamma,theta,vega)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                    ON CONFLICT (signal_id,instrument_key,quote_received_at) WHERE quote_received_at IS NOT NULL DO NOTHING
                    RETURNING signal_id""",
                 (item["signal_id"],item.get("module"),item.get("symbol"),item.get("side"),
                  item.get("underlying_entry"),item.get("moneyness"),item.get("candidate_status"),
                  item["instrument_key"],item["quote_timestamp"],item.get("quote_received_at") or item["quote_timestamp"],
-                 item.get("exchange_trade_timestamp"),item.get("bid"),item.get("ask"),
-                 item.get("ltp"),item.get("bid_qty"),item.get("ask_qty"),item.get("volume"),
+                 item.get("exchange_trade_timestamp"),item.get("book_received_at"),item.get("book_quote_age_sec"),
+                 item.get("bid"),item.get("ask"),item.get("ltp"),item.get("bid_qty"),item.get("ask_qty"),item.get("volume"),
                  item.get("open_interest"),item.get("spread_pct"),item.get("quote_age_sec"),
                  item.get("implied_volatility"),item.get("delta"),item.get("gamma"),
                  item.get("theta"),item.get("vega")), "one",
