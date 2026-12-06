@@ -36,8 +36,12 @@ ROE_COLUMNS = [
     "roe_status", "moneyness", "instrument_key", "entry_premium", "entry_source",
     "exit_bid", "exit_quote_timestamp", "exit_quote_delay_sec",
     "gross_pnl_per_unit", "gross_roe_pct", "cost_per_unit", "cost_basis",
-    "net_pnl_per_unit", "net_roe_pct", "quantity", "capital_deployed_rupees",
-    "net_pnl_rupees", "exit_book_age_sec",
+    "net_pnl_per_unit", "net_roe_pct", "quantity", "quantity_basis",
+    "capital_deployed_rupees", "net_pnl_rupees", "brokerage_rupees",
+    "exchange_charges_rupees", "stt_rupees", "stamp_duty_rupees",
+    "sebi_charges_rupees", "ipft_charges_rupees", "gst_rupees",
+    "other_fees_rupees", "slippage_rupees", "total_cost_rupees",
+    "exit_book_age_sec",
 ]
 
 
