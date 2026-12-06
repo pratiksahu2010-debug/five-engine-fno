@@ -136,14 +136,17 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
     for quote in quote_rows or []:
         if instrument_key and quote.get("instrument_key") != instrument_key:
             continue
-        stamp = _timestamp(quote.get("quote_received_at") or quote.get("quote_timestamp"))
+        # The order-book receipt time, not a later LTP/stream update, must
+        # prove that this bid was refreshed after the underlying signal closed.
+        stamp = _timestamp(quote.get("book_received_at"))
         if stamp is None or stamp < closed_at:
+            continue
+        received_stamp = _timestamp(quote.get("quote_received_at") or quote.get("quote_timestamp"))
+        if received_stamp is not None and received_stamp < stamp:
             continue
         delay = (stamp - closed_at).total_seconds()
         if delay > max_exit_delay_sec:
             continue
-        # A fresh last-trade timestamp does not guarantee a fresh order book.
-        # Exit marks are executable bid-side marks, so require a fresh book.
         book_age = _number(quote.get("book_quote_age_sec"))
         bid = _number(quote.get("bid"))
         bid_qty = _number(quote.get("bid_qty"))
