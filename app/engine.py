@@ -7,6 +7,7 @@ The old Normal-only state machine is intentionally not imported or used.
 from __future__ import annotations
 
 import logging
+import copy
 import threading
 from collections import Counter
 import time as _time
@@ -475,7 +476,7 @@ class Engine:
             tracking_by_id[row["id"]] = tracking
             primary_key = tracking.get("instrument_key")
             if primary_key:
-                keyed.append((row, primary_key, tracking, "primary"))
+                keyed.append((row, primary_key, tracking, "primary", None))
             candidate_tracking = tracking.get("contract_research") or {}
             if isinstance(candidate_tracking, dict):
                 for label, candidate_state in candidate_tracking.items():
@@ -525,7 +526,7 @@ class Engine:
             if raw is None:
                 continue
             metrics = snapshot_metrics(raw)
-            root = updates.setdefault(row["id"], dict(tracking_by_id[row["id"]]))
+            root = updates.setdefault(row["id"], copy.deepcopy(tracking_by_id[row["id"]]))
             if slot == "primary":
                 updated = update_option_tracking(root, metrics, config.OPTION_MAX_QUOTE_AGE_SEC)
                 if updated != root:
