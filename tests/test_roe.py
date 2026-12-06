@@ -56,7 +56,7 @@ def test_net_roe_uses_selected_contract_ask_entry_and_fresh_bid_exit():
     assert row["entry_premium"] == 200.0
     assert row["exit_bid"] == 220.0
     assert row["gross_roe_pct"] == 10.0
-    assert row["cost_basis"] == "ESTIMATED"
+    assert row["cost_basis"] == "UPSTOX_NSE_ESTIMATE"
     assert row["net_roe_pct"] == 9.2717
 
 
