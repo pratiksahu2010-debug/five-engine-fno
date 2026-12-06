@@ -131,9 +131,10 @@ def test_engine_a_replay_does_not_overlap_same_symbol_trades(monkeypatch):
         info, frame, engine_ids=["A"],
         config=replay.ReplayConfig(max_bars=2),
     )
-    assert len(trades) >= 2
-    for previous, current in zip(trades, trades[1:]):
-        assert pd.Timestamp(current["signal_bar_ts"]) >= pd.Timestamp(previous["exit_bar_ts"])
+    # No stop/target/EOD occurs in this shortened fixture. The first A
+    # signal therefore remains open and blocks all later same-session alerts.
+    assert trades == []
+    assert strategy.calls == 1
 
 
 
@@ -161,3 +162,38 @@ def test_candidate_positions_match_causal_prefilter_and_respect_sessions():
     ]
     actual = replay._candidate_positions(context, 100).tolist()
     assert actual == expected
+
+
+
+def test_engine_a_does_not_force_exit_after_replay_max_bars(monkeypatch):
+    class DelayedTarget:
+        def __init__(self):
+            self.calls = 0
+
+        def evaluate(self, info, frame, features, ctx):
+            self.calls += 1
+            if self.calls > 1:
+                return None, "no_signal"
+            return SimpleNamespace(
+                side="LONG", atr=1.0, entry=100.0, sl=99.0,
+                tp1=101.5, tp2=102.0,
+            ), None
+
+    strategy = DelayedTarget()
+    patch_replay(monkeypatch, strategy)
+    index = pd.date_range("2026-12-01 09:15", periods=60, freq="5min", tz="Asia/Kolkata")
+    frame = pd.DataFrame({
+        "open":[100.0]*60, "high":[100.5]*60,
+        "low":[99.5]*60, "close":[100.0]*60, "volume":[1000.0]*60,
+    }, index=index)
+    # TP1 and TP2 are touched only well after max_bars=2.
+    frame.iloc[55, frame.columns.get_loc("high")] = 102.5
+    frame.iloc[55, frame.columns.get_loc("low")] = 100.1
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05)
+    trades = replay.replay_symbol(
+        info, frame, engine_ids=["A"], config=replay.ReplayConfig(max_bars=2),
+    )
+    assert len(trades) == 1
+    assert trades[0]["exit_reason"] == "TP2"
+    assert trades[0]["bars_held"] > 2
+    assert trades[0]["gross_r"] == 1.75
