@@ -66,11 +66,14 @@ def test_replay_registry_contains_only_retained_engines():
 
 def test_replay_summary_reports_expectancy_and_drawdown():
     rows = [
-        {"engine":"A","symbol":"X","signal_bar_ts":"2026-12-01T09:15:00+05:30","gross_r":1.5},
-        {"engine":"A","symbol":"Y","signal_bar_ts":"2026-12-01T09:20:00+05:30","gross_r":-1.0},
-        {"engine":"HYBRID","symbol":"Z","signal_bar_ts":"2026-12-01T09:25:00+05:30","gross_r":0.5},
+        {"engine":"A","symbol":"X","side":"LONG","signal_bar_ts":"2026-12-01T09:15:00+05:30","gross_r":1.5},
+        {"engine":"A","symbol":"Y","side":"SHORT","signal_bar_ts":"2026-12-01T09:20:00+05:30","gross_r":-1.0},
+        {"engine":"HYBRID","symbol":"Z","side":"LONG","signal_bar_ts":"2026-12-01T09:25:00+05:30","gross_r":0.5},
     ]
     report = replay.summarize_replay(rows)
     assert report["A"]["expectancy_r"] == 0.25
     assert report["A"]["max_drawdown_r"] == 1.0
+    assert report["A"]["by_side"]["LONG"]["net_r"] == 1.5
+    assert report["A"]["by_side"]["SHORT"]["net_r"] == -1.0
+    assert report["A"]["by_side"]["SHORT"]["expectancy_r"] == -1.0
     assert report["HYBRID"]["net_r"] == 0.5
