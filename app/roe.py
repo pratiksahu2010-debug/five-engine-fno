@@ -185,7 +185,7 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
     if (actual_quantity is not None and actual_quantity > 0
             and total_actual_cost is not None and total_actual_cost >= 0):
         cost_per_unit = total_actual_cost / actual_quantity
-        cost_basis = "ACTUAL_RECONCILED"
+        cost_basis = "BROKER_COSTS_RECONCILED"
         quantity_basis = "ACTUAL_QUANTITY"
         component_keys = ("brokerage_rupees", "other_fees_rupees", "slippage_rupees")
         cost_breakdown = {
@@ -210,6 +210,12 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
     net_pnl = net_per_unit * quantity
     return {
         "roe_status": "CALCULATED",
+        "roe_type": (
+            "QUOTE_BASED_WITH_RECONCILED_COSTS"
+            if cost_basis == "BROKER_COSTS_RECONCILED"
+            else "QUOTE_BASED_ESTIMATE"
+        ),
+        "price_basis": "SIGNAL_TIME_ASK_AND_POST_CLOSE_BID_PROXY_NOT_ACTUAL_FILLS",
         "moneyness": moneyness,
         "instrument_key": instrument_key,
         "entry_premium": round(entry, 4),
@@ -281,8 +287,9 @@ def summarize_net_roe(rows):
             if len({row.get("cost_basis") for row in calculated}) > 1
             else next(iter({row.get("cost_basis") for row in calculated}), None)
         ) if calculated else None,
+        "price_basis": "QUOTE_BASED_NOT_REALIZED_FILL_PNL",
         "portfolio_roe_note": (
-            "Capital-turnover-weighted trade ROE, not account-level portfolio ROE; "
+            "Capital-turnover-weighted quote-based trade ROE, not account-level portfolio ROE; "
             "concurrent exposure and account sizing are not modelled."
         ),
     }
