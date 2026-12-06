@@ -569,7 +569,7 @@ class MemoryStore:
             for r in self.rows:
                 if r["trade_day"] < day and r["status"] in ("OPEN", "TP1"):
                     r["status"] = "EXPIRED"
-                    r["closed_at"] = r.get("closed_at") or closed_at or datetime.now(timezone.utc)
+                    r["closed_at"] = r.get("closed_at") or datetime.now(timezone.utc)
 
     def last_signal_ts(self, module: str, symbol: str, side: Optional[str] = None) -> Optional[datetime]:
         # side=None intentionally returns the latest CALL or PUT for symbol-wide cooldown.
@@ -599,7 +599,7 @@ class MemoryStore:
                         r["net_r"] = float(r_result) - float(r.get("cost_r") or 0.0)
                         r["auto_label"] = label
                     if status not in ("OPEN", "TP1"):
-                        r["closed_at"] = r.get("closed_at") or datetime.now(timezone.utc)
+                        r["closed_at"] = r.get("closed_at") or closed_at or datetime.now(timezone.utc)
                     return
 
     def set_feedback(self, sid: int, label: str) -> bool:
