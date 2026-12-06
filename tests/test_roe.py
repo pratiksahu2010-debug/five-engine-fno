@@ -209,3 +209,13 @@ def test_explicit_actual_total_can_be_used_without_inventing_breakdown():
     assert row["brokerage_rupees"] is None
     assert row["other_fees_rupees"] is None
     assert row["slippage_rupees"] is None
+
+
+
+def test_upstox_estimated_costs_flag_published_ipft_rate_conflict():
+    row = calculate_net_option_roe(
+        signal(), [quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)]
+    )
+    assert row["cost_basis"] == "UPSTOX_NSE_ESTIMATE"
+    assert row["fee_schedule_status"] == "INDICATIVE_IPFT_PAGE_CONFLICT"
+    assert "contract note" in row["fee_schedule_note"]
