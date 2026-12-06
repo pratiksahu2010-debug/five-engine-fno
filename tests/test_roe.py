@@ -184,3 +184,28 @@ def test_net_roe_rejects_crossed_exit_book():
     row["ask"] = 219.9
     result = calculate_net_option_roe(signal(), [row])
     assert result["roe_status"] == "NO_FRESH_EXIT_BID"
+
+
+
+def test_partial_actual_cost_record_never_turns_missing_fees_into_zero():
+    partial = signal(costs={"quantity": 50, "brokerage_rupees": 20})
+    row = calculate_net_option_roe(
+        partial, [quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)]
+    )
+    assert row["roe_status"] == "CALCULATED"
+    assert row["cost_basis"] == "UPSTOX_NSE_ESTIMATE"
+    assert row["quantity_basis"] == "ACTUAL_QUANTITY"
+    assert row["total_cost_rupees"] > 20.0
+
+
+def test_explicit_actual_total_can_be_used_without_inventing_breakdown():
+    row = calculate_net_option_roe(
+        signal(costs={"quantity": 50, "total_cost_rupees": 100.0}),
+        [quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)],
+    )
+    assert row["cost_basis"] == "ACTUAL_RECONCILED"
+    assert row["cost_breakdown_completeness"] == "TOTAL_ONLY"
+    assert row["total_cost_rupees"] == 100.0
+    assert row["brokerage_rupees"] is None
+    assert row["other_fees_rupees"] is None
+    assert row["slippage_rupees"] is None
