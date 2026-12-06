@@ -397,7 +397,9 @@ class UpstoxMarketStream:
                         "ltp", "bid", "ask", "bid_qty", "ask_qty", "volume", "oi",
                         "implied_volatility", "delta", "gamma", "theta", "vega",
                     )
-                    if all(previous.get(field) == quote.get(field) for field in market_fields):
+                    if incoming_ts == previous_ts and all(
+                        previous.get(field) == quote.get(field) for field in market_fields
+                    ):
                         continue
                 self._quotes[key] = quote
                 accepted += 1
