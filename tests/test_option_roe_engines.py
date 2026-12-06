@@ -32,6 +32,7 @@ def test_same_net_roe_calculation_supports_both_retained_engines():
         "quote_timestamp": "2026-12-01T10:00:01+05:30",
         "bid": 110.0,
         "quote_age_sec": 1,
+        "book_quote_age_sec": 1,
     }
     a = calculate_net_option_roe(_signal("A"), [quote])
     hybrid_quote = dict(quote, instrument_key="HYBRID_ITM")
