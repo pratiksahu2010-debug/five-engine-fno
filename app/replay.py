@@ -234,13 +234,12 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
         # Stop-first resolution is deliberately conservative when OHLC cannot
         # reveal whether a stop or target was touched first within the candle.
         if hit_stop:
-            exit_price = (min(op, stop) if side > 0 else max(op, stop)) if stage == "OPEN" else (
-                min(op, entry) if side > 0 else max(op, entry)
-            )
+            exit_price = (min(op, stop) if side > 0 else max(op, stop)) if stage == "OPEN" else entry
             exit_ts, exit_reason = ts, "SL" if stage == "OPEN" else "TP1_BE"
             if stage == "TP1":
+                # Match tracker.simulate(): breakeven on the remainder is
+                # credited at entry, even if OHLC cannot reveal gap path.
                 realized_r += 0.5 * r1
-                realized_r += 0.5 * side * (exit_price - entry) / risk
             else:
                 realized_r = -1.0
             break
@@ -275,9 +274,12 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
 
     if exit_price is None or exit_ts is None:
         return None
-    gross_points = side * (exit_price - entry)
+    # Report a position-weighted equivalent so points/percent agree with R
+    # when TP1 books half and the remainder is managed independently.
+    gross_points = realized_r * risk
     if not has_live_levels:
-        realized_r = gross_points / risk
+        realized_r = side * (exit_price - entry) / risk
+        gross_points = side * (exit_price - entry)
     return {
         "engine": engine_id, "symbol": info.symbol, "side": signal.side,
         "signal_bar_ts": signal_ts.isoformat(), "entry_bar_ts": entry_ts.isoformat(),
@@ -321,7 +323,7 @@ def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
         history = None
         for engine_id in selected:
             if (engine_id == "A" and a_active_until is not None
-                    and enriched.index[pos] <= a_active_until):
+                    and enriched.index[pos] < a_active_until):
                 continue
             strategy = REPLAY_ENGINES[engine_id]
             if (candidate_context is not None
