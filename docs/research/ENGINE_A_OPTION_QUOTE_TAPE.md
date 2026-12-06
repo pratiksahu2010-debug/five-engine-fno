@@ -31,10 +31,10 @@ assumptions and apply separately measured fees and slippage.
 
 ## Scope and limitations
 
-The current engine calls quote tracking for open signals. Therefore the tape
-captures while a signal is open; it does not yet promise a post-close observation
-window. Upstox standard-account quote availability and freshness determine what
-is captured. This is forward collection, not historical option-chain recovery.
+The sampler observes Engine A contracts while the signal is open and for up to
+15 minutes after the scanner detects closure. Upstox standard-account quote
+availability and feed freshness determine what is captured. This is forward
+collection, not historical option-chain recovery.
 
 
 ## Export
