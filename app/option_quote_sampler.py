@@ -123,15 +123,33 @@ class OptionQuoteSampler:
                 book_received_stamp_ms = int(raw.get("book_received_at_ms") or 0)
                 if book_received_stamp_ms > received_stamp_ms:
                     book_received_stamp_ms = 0
-                ltp = float(raw.get("ltp") or 0)
-                if trade_stamp_ms <= 0 or received_stamp_ms <= 0 or ltp <= 0:
+                try:
+                    ltp_value = float(raw.get("ltp") or 0)
+                    ltp = ltp_value if math.isfinite(ltp_value) and ltp_value > 0 else None
+                except (TypeError, ValueError):
+                    ltp = None
+                try:
+                    bid_value = float(raw.get("bid")) if raw.get("bid") is not None else None
+                    ask_value = float(raw.get("ask")) if raw.get("ask") is not None else None
+                    bid_qty_value = float(raw.get("bid_qty")) if raw.get("bid_qty") is not None else None
+                    ask_qty_value = float(raw.get("ask_qty")) if raw.get("ask_qty") is not None else None
+                except (TypeError, ValueError):
+                    bid_value = ask_value = bid_qty_value = ask_qty_value = None
+                has_executable_book = (
+                    book_received_stamp_ms > 0
+                    and bid_value is not None and bid_value > 0
+                    and ask_value is not None and ask_value >= bid_value
+                    and bid_qty_value is not None and bid_qty_value > 0
+                    and ask_qty_value is not None and ask_qty_value > 0
+                )
+                if received_stamp_ms <= 0 or (ltp is None and not has_executable_book):
                     continue
                 age = now.timestamp() - received_stamp_ms / 1000.0
                 # Receipt time measures freshness of the actual feed update.
                 # Reject future receipt times and implausibly future trade times.
                 if age < 0 or age > self.max_quote_age_sec:
                     continue
-                if trade_stamp_ms > received_stamp_ms + 5000:
+                if trade_stamp_ms > 0 and trade_stamp_ms > received_stamp_ms + 5000:
                     continue
                 sample_key = (signal["signal_id"], instrument_key)
                 with self._lock:
@@ -171,9 +189,11 @@ class OptionQuoteSampler:
                         ).isoformat() if book_received_stamp_ms > 0 else None
                     ),
                     "book_quote_age_sec": book_age_sec,
-                    "exchange_trade_timestamp": datetime.fromtimestamp(
-                        trade_stamp_ms / 1000.0, tz=timezone.utc
-                    ).isoformat(),
+                    "exchange_trade_timestamp": (
+                        datetime.fromtimestamp(
+                            trade_stamp_ms / 1000.0, tz=timezone.utc
+                        ).isoformat() if trade_stamp_ms > 0 else None
+                    ),
                     "bid": bid,
                     "ask": ask,
                     "ltp": ltp,
