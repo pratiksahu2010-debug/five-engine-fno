@@ -49,6 +49,11 @@ Outputs:
 
 The exporter performs SELECT-only database reads and makes no broker requests.
 
+The fee schedule is sourced from the official
+[Upstox brokerage charges page](https://upstox.com/brokerage-charges/). Rates can
+change, and exchange/product-specific contract-note amounts should override the
+estimate whenever actual costs are available.
+
 ## How to read the summary
 
 - `average_net_roe_pct`: simple average of calculated completed trade returns.
