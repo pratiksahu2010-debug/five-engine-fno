@@ -254,9 +254,12 @@ def test_closed_signal_uses_persisted_exit_confirmation_time_not_sync_time():
     # The scanner detects the exit on a later cycle, but supplies the actual
     # completed-candle confirmation timestamp persisted on the signal.
     sampler.mark_signal_closed(signal, stamp)
+    assert sampler._signals[88]["closed_at"] == stamp
+    assert sampler.sample_once(now=stamp.replace(second=2)) == 2
+    # A later scanner sync must not replace the actual close-confirmation time.
     sampler.sync_open_signals([], module="A", now=stamp.replace(minute=7))
+    assert sampler._signals[88]["closed_at"] == stamp
     assert sampler.diagnostics()["tracked_signals"] == 1
-    assert sampler.sample_once(now=stamp.replace(minute=7)) == 2
     assert {row["signal_id"] for row in store.rows} == {88}
     assert {row["instrument_key"] for row in store.rows} == {"ITM_88", "OTM_88"}
     assert all(row["book_received_at"] == (stamp.replace(second=2)).isoformat() for row in store.rows)
