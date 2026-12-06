@@ -37,6 +37,7 @@ def snapshot_metrics(raw: dict, now_epoch: float = None) -> dict:
     spread_pct = ((ask - bid) / mid * 100) if mid and ask is not None and bid is not None else None
 
     timestamp = raw.get("timestamp") or raw.get("last_trade_time")
+    exchange_trade_timestamp = raw.get("exchange_trade_timestamp") or raw.get("last_trade_time")
     greeks = raw.get("option_greeks") or raw.get("greeks") or {}
     greeks = greeks if isinstance(greeks, dict) else {}
     quote_age_sec = None
@@ -68,6 +69,7 @@ def snapshot_metrics(raw: dict, now_epoch: float = None) -> dict:
         "spread_pct": round(spread_pct, 3) if spread_pct is not None else None,
         "quote_age_sec": round(quote_age_sec, 2) if quote_age_sec is not None else None,
         "quote_timestamp": timestamp,
+        "exchange_trade_timestamp": exchange_trade_timestamp,
         "implied_volatility": _finite_number(greeks.get("iv", greeks.get("implied_volatility"))),
         "delta": _finite_number(greeks.get("delta")),
         "gamma": _finite_number(greeks.get("gamma")),
@@ -115,7 +117,8 @@ def stream_quote_snapshot(quote: dict):
         "last_price": quote.get("ltp"),
         "volume": quote.get("volume"),
         "oi": quote.get("oi"),
-        "timestamp": quote.get("exchange_ts_ms"),
+        "timestamp": quote.get("received_at_ms") or quote.get("exchange_ts_ms"),
+        "exchange_trade_timestamp": quote.get("exchange_ts_ms"),
         "depth": {
             "buy": [{"price": quote.get("bid"), "quantity": quote.get("bid_qty")}],
             "sell": [{"price": quote.get("ask"), "quantity": quote.get("ask_qty")}],
