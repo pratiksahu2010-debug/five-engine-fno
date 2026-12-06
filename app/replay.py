@@ -187,6 +187,9 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
         return None
 
     side = 1 if signal.side == "LONG" else -1
+    # The live scanner calls tracker.simulate(..., session_end=15:15).
+    # Mirror that exact cutoff for Engine A; other engines keep ReplayConfig.
+    session_end = time(15, 15) if engine_id == "A" else config.session_end
     has_live_levels = all(
         hasattr(signal, name) and getattr(signal, name) is not None
         for name in ("entry", "sl", "tp1", "tp2")
@@ -237,7 +240,7 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
         if ts.date() != signal_ts.date():
             break
         bar_end = ts + pd.Timedelta(minutes=config.candle_minutes)
-        if bar_end.time() > config.session_end:
+        if bar_end.time() > session_end:
             break
         bar = frame.iloc[pos]
         op, hi, lo, close = (float(bar[key]) for key in ("open", "high", "low", "close"))
@@ -279,7 +282,7 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
             exit_price, exit_ts, exit_reason = target2, ts, "TP2"
             break
 
-        if bar_end.time() >= config.session_end or (engine_id != "A" and pos == last_pos):
+        if bar_end.time() >= session_end or (engine_id != "A" and pos == last_pos):
             exit_price = close
             exit_ts = ts
             exit_reason = "EOD" if bar_end.time() >= config.session_end else "TIME"
