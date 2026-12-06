@@ -1,8 +1,8 @@
-"""Independent, bounded-interval sampler for live Engine A option quotes.
+"""Independent, bounded-interval sampler for Engine A and Hybrid option quotes.
 
 This worker samples the latest Upstox WebSocket cache between five-minute scans.
 It never creates, rejects, or modifies trading signals. Call sync_open_signals()
-from the normal scanner cycle to refresh the set of signals being observed.
+for each retained engine to refresh its open and recently closed signals.
 """
 from __future__ import annotations
 

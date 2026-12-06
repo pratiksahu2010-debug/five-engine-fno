@@ -325,6 +325,7 @@ class Engine:
                 "tsym": candidate.tsym,
                 "strike": candidate.strike,
                 "expiry": candidate.expiry.isoformat(),
+                "lot_size": int(candidate.lot or 0),
                 **candidate_metrics,
             }
         otm_research = contract_candidates.get("OTM")
@@ -392,6 +393,7 @@ class Engine:
         option_tracking["selection_status"] = sig.option.get("selection_status")
         option_tracking["atm_reference"] = sig.option.get("atm_reference")
         option_tracking["primary_moneyness"] = sig.option.get("moneyness")
+        option_tracking["lot_size"] = int(sig.option.get("lot") or 0)
         candidate_tracking = {}
         for label, candidate in (sig.option.get("contract_candidates") or {}).items():
             if not isinstance(candidate, dict) or not candidate.get("instrument_key"):
@@ -414,6 +416,7 @@ class Engine:
                 "tsym": candidate.get("tsym"),
                 "strike": candidate.get("strike"),
                 "expiry": candidate.get("expiry"),
+                "lot_size": int(candidate.get("lot_size") or 0),
             })
             candidate_tracking[label] = candidate_state
         if candidate_tracking:
@@ -458,6 +461,50 @@ class Engine:
             log.exception("Telegram delivery failed for signal id=%s", signal_id)
         diag["signals"] += 1
         return True
+
+    def _ensure_option_stream_keys(self, rows: list[dict]):
+        """Restore option subscriptions for persisted open A/Hybrid signals after restart."""
+        if self.market_stream is None or not rows:
+            return
+        option_keys = []
+        for row in rows:
+            tracking = row.get("option_tracking") or {}
+            if isinstance(tracking, str):
+                try:
+                    import json
+                    tracking = json.loads(tracking)
+                except (TypeError, ValueError):
+                    tracking = {}
+            if not isinstance(tracking, dict):
+                continue
+            primary = tracking.get("instrument_key")
+            if primary:
+                option_keys.append(primary)
+            research = tracking.get("contract_research") or {}
+            if isinstance(research, dict):
+                option_keys.extend(
+                    state.get("instrument_key")
+                    for state in research.values()
+                    if isinstance(state, dict) and state.get("instrument_key")
+                )
+            otm = tracking.get("otm_research") or {}
+            if isinstance(otm, dict) and otm.get("instrument_key"):
+                option_keys.append(otm["instrument_key"])
+        option_keys = list(dict.fromkeys(key for key in option_keys if key))
+        if not option_keys:
+            return
+        base_keys = [item.key for item in (self.uni.normal if self.uni else []) if item.key]
+        base_set = set(base_keys)
+        existing_options = [key for key in self._stream_keys if key not in base_set]
+        combined = list(dict.fromkeys(base_keys + existing_options + option_keys))
+        combined = base_keys + combined[len(base_keys):][-1000:]
+        if combined == self._stream_keys:
+            return
+        try:
+            self.market_stream.set_keys(combined)
+            self._stream_keys = combined
+        except Exception:
+            log.exception("could not restore option quote subscriptions for open signals")
 
     def _track_open(self, module: str, symbol: str, frame: pd.DataFrame, now: datetime,
                     diag: dict, rows: Optional[list] = None):
@@ -707,12 +754,16 @@ class Engine:
                     log.exception("could not batch-load open signals for engine %s", module_id)
                     open_rows = []
                     open_rows_loaded = False
+                # Restore option instrument subscriptions after process restarts,
+                # then sync each engine's independent post-close quote lifecycle.
+                if open_rows_loaded and module_id in ("A", "HYBRID"):
+                    self._ensure_option_stream_keys(open_rows)
                 # A failed database read is not evidence that tracked signals
                 # closed. Do not advance the sampler's post-close lifecycle.
                 if (open_rows_loaded and self.option_quote_sampler is not None
-                        and module_id == "A"):
+                        and module_id in ("A", "HYBRID")):
                     self.option_quote_sampler.sync_open_signals(
-                        open_rows, module="A", now=now
+                        open_rows, module=module_id, now=now
                     )
                 open_by_symbol = {}
                 for open_row in open_rows:
@@ -764,6 +815,13 @@ class Engine:
                         continue
                     self._persist_and_notify(signal, now, diag)
                 self._track_option_quotes(module_open_rows, diag)
+                # Sync again after outcome tracking so a signal closed in this
+                # cycle is marked closed immediately and its final option bid
+                # can be sampled for net-ROE reporting.
+                if self.option_quote_sampler is not None and module_id in ("A", "HYBRID"):
+                    self.option_quote_sampler.sync_open_signals(
+                        module_open_rows, module=module_id, now=now
+                    )
                 diag["evaluate_seconds"] = round(_time.monotonic() - evaluate_started, 3)
                 diag["duration_seconds"] = round(_time.monotonic() - started, 3)
                 output[module_id] = diag

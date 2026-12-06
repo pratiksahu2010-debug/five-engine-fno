@@ -1,9 +1,8 @@
-"""Export Engine A ATM/ITM/OTM premium observations from Neon to CSV.
+"""Export Engine A and Hybrid premium observations and completed-trade net ROE.
 
-Usage:
-  DATABASE_URL='postgresql://...' python scripts/export_option_research.py --out option_research.csv
-
-The script is read-only. It does not update Neon or call broker APIs.
+The exporter is read-only. It does not update Neon or call broker APIs.
+A completed trade's exit is the first fresh option bid sampled shortly after the
+underlying signal's closed_at timestamp. Missing quotes remain unscored.
 """
 from __future__ import annotations
 
@@ -12,6 +11,13 @@ import csv
 import json
 import os
 from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from app.roe import calculate_net_option_roe, summarize_net_roe
 
 COLUMNS = [
     "signal_id", "module", "symbol", "side", "bar_ts", "trade_day",
@@ -23,6 +29,19 @@ COLUMNS = [
     "last_quote_age_sec", "mfe_points", "mae_points", "mfe_pct", "mae_pct",
     "estimated_total_cost_pct", "estimated_net_mfe_pct", "estimated_net_mae_pct",
     "quote_samples",
+]
+
+ROE_COLUMNS = [
+    "signal_id", "module", "symbol", "side", "signal_status", "closed_at",
+    "roe_status", "moneyness", "instrument_key", "entry_premium", "entry_source",
+    "exit_bid", "exit_quote_timestamp", "exit_quote_delay_sec",
+    "gross_pnl_per_unit", "gross_roe_pct", "cost_per_unit", "cost_basis",
+    "net_pnl_per_unit", "net_roe_pct", "quantity", "quantity_basis",
+    "capital_deployed_rupees", "net_pnl_rupees", "brokerage_rupees",
+    "exchange_charges_rupees", "stt_rupees", "stamp_duty_rupees",
+    "sebi_charges_rupees", "ipft_charges_rupees", "gst_rupees",
+    "other_fees_rupees", "slippage_rupees", "total_cost_rupees",
+    "exit_book_age_sec",
 ]
 
 
@@ -92,14 +111,15 @@ def load_rows(dsn: str):
             cursor.execute(
                 """
                 SELECT id, module, symbol, side, bar_ts, trade_day, status,
-                       entry, sl, tp1, option_tracking
+                       closed_at, entry, sl, tp1, option_tracking, actual_option_costs
                   FROM signals
-                 WHERE module = %s
+                 WHERE module IN (%s, %s)
                    AND option_tracking IS NOT NULL
-                   AND option_tracking ? 'contract_research'
+                   AND (option_tracking ? 'contract_research'
+                        OR option_tracking ? 'instrument_key')
                  ORDER BY bar_ts, symbol
                 """,
-                ("A",),
+                ("A", "HYBRID"),
             )
             return cursor.fetchall()
 
@@ -130,25 +150,68 @@ def load_quote_tape(dsn: str):
                        volume, open_interest, spread_pct, quote_age_sec,
                        implied_volatility, delta, gamma, theta, vega
                   FROM option_quote_observations
-                 WHERE module = %s
-                 ORDER BY quote_received_at, signal_id, instrument_key
+                 WHERE module IN (%s, %s)
+                 ORDER BY COALESCE(quote_received_at, quote_timestamp), signal_id, instrument_key
                 """,
-                ("A",),
+                ("A", "HYBRID"),
             )
             return cursor.fetchall()
 
 
+def _net_roe_rows(signals, quote_rows):
+    by_signal = {}
+    for quote in quote_rows:
+        by_signal.setdefault(quote.get("signal_id"), []).append(quote)
+    results = []
+    for signal in signals:
+        calculated = calculate_net_option_roe(
+            signal, by_signal.get(signal.get("id"), []),
+        )
+        results.append({
+            "signal_id": signal.get("id"),
+            "module": signal.get("module"),
+            "symbol": signal.get("symbol"),
+            "side": signal.get("side"),
+            "signal_status": signal.get("status"),
+            "closed_at": signal.get("closed_at"),
+            **calculated,
+        })
+    return results
+
+
+def _net_roe_summary(rows):
+    report = {}
+    for module in ("A", "HYBRID"):
+        module_rows = [row for row in rows if row.get("module") == module]
+        report[module] = {
+            "overall": summarize_net_roe(module_rows),
+            "by_side": {
+                side: summarize_net_roe([row for row in module_rows if row.get("side") == side])
+                for side in ("LONG", "SHORT")
+            },
+        }
+    report["important_note"] = (
+        "Premium ROE uses ask-side entry and first fresh bid within 30 seconds after "
+        "signal close. Estimated costs are used unless manually reconciled actual costs "
+        "and quantity are present. It is paper-observed, not a historical option backtest."
+    )
+    return report
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Export Engine A option premium research observations")
-    parser.add_argument("--out", default="engine_a_option_research.csv")
+    parser = argparse.ArgumentParser(description="Export Engine A and Hybrid option premium net ROE")
+    parser.add_argument("--out", default="a_hybrid_option_research.csv")
     parser.add_argument("--quotes-out", default=None,
                         help="CSV path for raw quote tape (default: <out>_quote_tape.csv)")
+    parser.add_argument("--roe-out", default="a_hybrid_net_roe_trades.csv")
+    parser.add_argument("--summary-out", default="a_hybrid_net_roe_summary.json")
     parser.add_argument("--database-url", default=os.getenv("DATABASE_URL") or os.getenv("NEON_DATABASE_URL"))
     args = parser.parse_args()
     if not args.database_url:
         raise SystemExit("Set DATABASE_URL (or NEON_DATABASE_URL), or pass --database-url")
 
-    records = flatten_option_research(load_rows(args.database_url))
+    signals = load_rows(args.database_url)
+    records = flatten_option_research(signals)
     output = Path(args.out)
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("w", newline="", encoding="utf-8") as handle:
@@ -166,8 +229,23 @@ def main():
         writer.writeheader()
         writer.writerows(quote_records)
 
-    print(f"Exported {len(records)} contract summaries from Engine A to {output}")
+    roe_rows = _net_roe_rows(signals, quote_records)
+    roe_output = Path(args.roe_out)
+    roe_output.parent.mkdir(parents=True, exist_ok=True)
+    with roe_output.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=ROE_COLUMNS, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(roe_rows)
+
+    summary = _net_roe_summary(roe_rows)
+    summary_output = Path(args.summary_out)
+    summary_output.parent.mkdir(parents=True, exist_ok=True)
+    summary_output.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+
+    print(f"Exported {len(records)} contract summaries from A + Hybrid to {output}")
     print(f"Exported {len(quote_records)} timestamped quote rows to {quote_output}")
+    print(f"Exported {len(roe_rows)} per-signal premium ROE rows to {roe_output}")
+    print(f"Net ROE summary written to {summary_output}")
     print("No database writes or broker requests were made.")
 
 
