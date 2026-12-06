@@ -1,0 +1,74 @@
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+from app.option_quote_sampler import OptionQuoteSampler
+
+
+class Store:
+    def __init__(self):
+        self.rows = []
+
+    def add_option_quote_observations(self, rows):
+        self.rows.extend(rows)
+        return len(rows)
+
+
+def test_sampler_records_new_exchange_quotes_for_all_moneyness_candidates():
+    stamp = int(datetime(2026, 12, 7, 4, 0, tzinfo=timezone.utc).timestamp() * 1000)
+    quotes = {
+        f"KEY_{label}": {
+            "exchange_ts_ms": stamp, "ltp": price, "bid": price - 0.1,
+            "ask": price + 0.1, "bid_qty": 10, "ask_qty": 12, "volume": 100,
+            "oi": 1000,
+        }
+        for label, price in (("ATM", 10), ("ITM", 20), ("OTM", 5))
+    }
+    stream = SimpleNamespace(quote=lambda key: quotes.get(key))
+    store = Store()
+    sampler = OptionQuoteSampler(stream, store, interval_sec=2)
+    now = datetime.fromtimestamp(stamp / 1000, tz=timezone.utc)
+    sampler.sync_open_signals([{
+        "id": 1, "module": "A", "symbol": "NIFTY", "side": "LONG",
+        "entry": 25000,
+        "option_tracking": {"contract_research": {
+            label: {"instrument_key": f"KEY_{label}",
+                    "status": "SELECTED" if label == "ITM" else "OBSERVATION_ONLY"}
+            for label in ("ATM", "ITM", "OTM")
+        }},
+    }], now=now)
+
+    assert sampler.sample_once(now=now) == 3
+    assert sampler.sample_once(now=now) == 0
+    assert {row["moneyness"] for row in store.rows} == {"ATM", "ITM", "OTM"}
+    assert next(row for row in store.rows if row["moneyness"] == "ITM")["candidate_status"] == "SELECTED"
+    assert all(row["spread_pct"] > 0 for row in store.rows)
+
+
+def test_sampler_retains_disappeared_signal_for_post_close_window():
+    store = Store()
+    sampler = OptionQuoteSampler(SimpleNamespace(quote=lambda _key: None), store,
+                                 post_close_sec=900)
+    start = datetime(2026, 12, 7, 4, 0, tzinfo=timezone.utc)
+    row = {"id": 8, "option_tracking": {
+        "instrument_key": "OPTION_KEY", "selection_status": "SELECTED"
+    }}
+    sampler.sync_open_signals([row], now=start)
+    sampler.sync_open_signals([], now=start)
+    assert sampler.diagnostics()["tracked_signals"] == 1
+    sampler.sync_open_signals([], now=start.replace(minute=16))
+    assert sampler.diagnostics()["tracked_signals"] == 0
+
+
+def test_sampler_rejects_stale_or_untimestamped_quotes():
+    now = datetime(2026, 12, 7, 4, 0, tzinfo=timezone.utc)
+    stale_ms = int((now.timestamp() - 60) * 1000)
+    stream = SimpleNamespace(quote=lambda _key: {
+        "exchange_ts_ms": stale_ms, "ltp": 10, "bid": 9.9, "ask": 10.1
+    })
+    store = Store()
+    sampler = OptionQuoteSampler(stream, store, max_quote_age_sec=20)
+    sampler.sync_open_signals([{
+        "id": 3, "option_tracking": {"instrument_key": "OPTION_KEY"}
+    }], now=now)
+    assert sampler.sample_once(now=now) == 0
+    assert store.rows == []
