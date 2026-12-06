@@ -93,8 +93,8 @@ class UpstoxMarketStream:
                         timeout_sec=2.0, poll_sec=0.1):
         """Wait briefly for fresh first ticks after a lazy option subscription.
 
-        Exchange timestamps, not local receipt time, determine freshness. A
-        missing/stale quote remains missing when the bounded wait expires.
+        Local feed receipt time determines quote freshness; LTPC.ltt is only
+        the last-trade time. A missing/stale quote remains missing on timeout.
         """
         import time
 
@@ -108,7 +108,7 @@ class UpstoxMarketStream:
                 if not quote:
                     continue
                 try:
-                    stamp_ms = float(quote.get("exchange_ts_ms") or 0)
+                    stamp_ms = float(quote.get("received_at_ms") or 0)
                     age_sec = (now_ms - stamp_ms) / 1000.0
                 except (TypeError, ValueError):
                     continue
