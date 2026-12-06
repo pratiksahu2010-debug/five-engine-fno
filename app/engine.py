@@ -13,7 +13,7 @@ from collections import Counter
 import time as _time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Callable, Optional
 
 import pandas as pd
@@ -536,6 +536,13 @@ class Engine:
                 continue
             metrics = snapshot_metrics(raw)
             quote_timestamp = metrics.get("quote_timestamp")
+            try:
+                numeric_timestamp = float(quote_timestamp)
+                if numeric_timestamp > 1e11:
+                    numeric_timestamp /= 1000.0
+                quote_timestamp = datetime.fromtimestamp(numeric_timestamp, tz=timezone.utc).isoformat()
+            except (TypeError, ValueError, OverflowError, OSError):
+                pass
             if quote_timestamp is not None and metrics.get("quote_age_sec") is not None:
                 observations.append({
                     "signal_id": row["id"], "module": row.get("module"),
