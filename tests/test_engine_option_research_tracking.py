@@ -72,3 +72,45 @@ def test_engine_persists_independent_atm_itm_otm_quote_excursions(monkeypatch):
     assert result["ITM"]["status"] == "SELECTED"
     assert result["ATM"]["status"] == "OBSERVATION_ONLY"
     assert result["OTM"]["status"] == "OBSERVATION_ONLY"
+
+
+def test_engine_restores_open_option_subscriptions_for_both_retained_modules():
+    from app.common import SymbolInfo
+
+    subscribed = []
+    stream = SimpleNamespace(set_keys=lambda keys: subscribed.extend(keys))
+    engine = engine_module.Engine.__new__(engine_module.Engine)
+    engine.market_stream = stream
+    engine.uni = SimpleNamespace(normal=[
+        SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05),
+    ])
+    engine._stream_keys = ["NSE_EQ|RELIANCE"]
+
+    engine._ensure_option_stream_keys([
+        {
+            "module": "A",
+            "option_tracking": {
+                "instrument_key": "A_PRIMARY",
+                "contract_research": {
+                    "ATM": {"instrument_key": "A_ATM"},
+                    "ITM": {"instrument_key": "A_ITM"},
+                },
+                "otm_research": {"instrument_key": "A_OTM"},
+            },
+        },
+        {
+            "module": "HYBRID",
+            "option_tracking": {
+                "instrument_key": "H_PRIMARY",
+                "contract_research": {
+                    "ITM": {"instrument_key": "H_ITM"},
+                },
+            },
+        },
+    ])
+
+    assert subscribed[0] == "NSE_EQ|RELIANCE"
+    assert set(subscribed[1:]) == {
+        "A_PRIMARY", "A_ATM", "A_ITM", "A_OTM", "H_PRIMARY", "H_ITM",
+    }
+    assert engine._stream_keys == subscribed
