@@ -1,8 +1,9 @@
 """Causal offline replay for the retained A and Hybrid signal engines.
 
 This is research-only. It never places orders and reports underlying-price R,
-not option-premium P&L. Signals are evaluated on completed bars and entered
-at the next completed bar's open.
+not option-premium P&L. Engine A levels are anchored to the completed signal
+bar close, matching live alerts and tracker outcomes; subsequent bars determine
+whether those fixed levels are reached.
 """
 from __future__ import annotations
 
