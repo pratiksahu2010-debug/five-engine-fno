@@ -37,6 +37,8 @@ def snapshot_metrics(raw: dict, now_epoch: float = None) -> dict:
     spread_pct = ((ask - bid) / mid * 100) if mid and ask is not None and bid is not None else None
 
     timestamp = raw.get("timestamp") or raw.get("last_trade_time")
+    greeks = raw.get("option_greeks") or raw.get("greeks") or {}
+    greeks = greeks if isinstance(greeks, dict) else {}
     quote_age_sec = None
     try:
         try:
@@ -66,6 +68,11 @@ def snapshot_metrics(raw: dict, now_epoch: float = None) -> dict:
         "spread_pct": round(spread_pct, 3) if spread_pct is not None else None,
         "quote_age_sec": round(quote_age_sec, 2) if quote_age_sec is not None else None,
         "quote_timestamp": timestamp,
+        "implied_volatility": _finite_number(greeks.get("iv", greeks.get("implied_volatility"))),
+        "delta": _finite_number(greeks.get("delta")),
+        "gamma": _finite_number(greeks.get("gamma")),
+        "theta": _finite_number(greeks.get("theta")),
+        "vega": _finite_number(greeks.get("vega")),
     }
 
 
