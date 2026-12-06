@@ -49,3 +49,14 @@ DATABASE_URL='your-Neon-connection-string' python scripts/export_option_research
 It writes the contract summary CSV and a separate
 `engine_a_option_research_quote_tape.csv` containing the timestamped raw
 observations. The script performs SELECT queries only.
+
+
+## Independent order-book freshness
+
+LTPC-only packets can refresh the last traded price without carrying bid/ask
+depth. The stream cache preserves the last known depth in that case, but does
+not refresh its independent `book_received_at` timestamp. Each observation
+therefore exports both LTP receipt age (`quote_age_sec`) and depth receipt age
+(`book_quote_age_sec`). Premium execution research must reject or separately
+classify stale/missing depth rather than treating an LTP update as a fresh
+executable bid/ask. Migration 12 adds the depth timestamp and age columns.

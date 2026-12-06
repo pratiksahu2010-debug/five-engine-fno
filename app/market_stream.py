@@ -340,6 +340,8 @@ class UpstoxMarketStream:
                 "exchange_ts_ms": exchange_ts_ms,
                 "received_at": now,
                 "received_at_ms": received_at_ms,
+                "book_received_at": None,
+                "book_received_at_ms": None,
                 "volume": None,
                 "oi": None,
                 "bid": None,
@@ -357,10 +359,15 @@ class UpstoxMarketStream:
                 quote["oi"] = float(market_body.oi)
                 levels = market_body.marketLevel.bidAskQuote
                 if levels:
-                    quote["bid"] = float(levels[0].bidP)
-                    quote["ask"] = float(levels[0].askP)
-                    quote["bid_qty"] = int(levels[0].bidQ)
-                    quote["ask_qty"] = int(levels[0].askQ)
+                    bid = float(levels[0].bidP)
+                    ask = float(levels[0].askP)
+                    if bid > 0 and ask >= bid:
+                        quote["bid"] = bid
+                        quote["ask"] = ask
+                        quote["bid_qty"] = int(levels[0].bidQ)
+                        quote["ask_qty"] = int(levels[0].askQ)
+                        quote["book_received_at"] = now
+                        quote["book_received_at_ms"] = received_at_ms
                 quote["implied_volatility"] = float(market_body.iv) if market_body.iv > 0 else None
                 if market_body.HasField("optionGreeks"):
                     quote["delta"] = float(market_body.optionGreeks.delta)
@@ -370,10 +377,15 @@ class UpstoxMarketStream:
             elif first_level_body is not None:
                 quote["volume"] = int(first_level_body.vtt)
                 quote["oi"] = float(first_level_body.oi)
-                quote["bid"] = float(first_level_body.firstDepth.bidP)
-                quote["ask"] = float(first_level_body.firstDepth.askP)
-                quote["bid_qty"] = int(first_level_body.firstDepth.bidQ)
-                quote["ask_qty"] = int(first_level_body.firstDepth.askQ)
+                bid = float(first_level_body.firstDepth.bidP)
+                ask = float(first_level_body.firstDepth.askP)
+                if bid > 0 and ask >= bid:
+                    quote["bid"] = bid
+                    quote["ask"] = ask
+                    quote["bid_qty"] = int(first_level_body.firstDepth.bidQ)
+                    quote["ask_qty"] = int(first_level_body.firstDepth.askQ)
+                    quote["book_received_at"] = now
+                    quote["book_received_at_ms"] = received_at_ms
                 quote["implied_volatility"] = float(first_level_body.iv) if first_level_body.iv > 0 else None
                 if first_level_body.HasField("optionGreeks"):
                     quote["delta"] = float(first_level_body.optionGreeks.delta)
@@ -393,6 +405,18 @@ class UpstoxMarketStream:
                 if previous_ts > 0 and incoming_ts < previous_ts:
                     continue
                 if previous is not None:
+                    # LTPC-only or incomplete snapshots do not carry an order
+                    # book. Preserve the last known values without refreshing
+                    # their independent book timestamp.
+                    for field in (
+                        "bid", "ask", "bid_qty", "ask_qty", "volume", "oi",
+                        "implied_volatility", "delta", "gamma", "theta", "vega",
+                    ):
+                        if quote.get(field) is None:
+                            quote[field] = previous.get(field)
+                    if quote.get("book_received_at_ms") is None:
+                        quote["book_received_at"] = previous.get("book_received_at")
+                        quote["book_received_at_ms"] = previous.get("book_received_at_ms")
                     market_fields = (
                         "ltp", "bid", "ask", "bid_qty", "ask_qty", "volume", "oi",
                         "implied_volatility", "delta", "gamma", "theta", "vega",

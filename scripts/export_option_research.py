@@ -107,7 +107,7 @@ def load_rows(dsn: str):
 QUOTE_COLUMNS = [
     "signal_id", "module", "symbol", "side", "underlying_entry", "moneyness",
     "candidate_status", "instrument_key", "quote_timestamp", "quote_received_at",
-    "exchange_trade_timestamp", "bid", "ask", "ltp", "bid_qty", "ask_qty",
+    "exchange_trade_timestamp", "book_received_at", "book_quote_age_sec", "bid", "ask", "ltp", "bid_qty", "ask_qty",
     "volume", "open_interest", "spread_pct", "quote_age_sec",
     "implied_volatility", "delta", "gamma", "theta", "vega",
 ]
@@ -126,7 +126,7 @@ def load_quote_tape(dsn: str):
                 """
                 SELECT signal_id, module, symbol, side, underlying_entry, moneyness,
                        candidate_status, instrument_key, quote_timestamp, quote_received_at,
-                       exchange_trade_timestamp, bid, ask, ltp, bid_qty, ask_qty,
+                       exchange_trade_timestamp, book_received_at, book_quote_age_sec, bid, ask, ltp, bid_qty, ask_qty,
                        volume, open_interest, spread_pct, quote_age_sec,
                        implied_volatility, delta, gamma, theta, vega
                   FROM option_quote_observations
