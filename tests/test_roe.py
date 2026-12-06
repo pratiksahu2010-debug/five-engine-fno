@@ -74,7 +74,7 @@ def test_net_roe_uses_actual_reconciled_costs_when_available():
         }),
         [quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)],
     )
-    assert row["cost_basis"] == "ACTUAL_RECONCILED"
+    assert row["cost_basis"] == "BROKER_COSTS_RECONCILED"
     assert row["cost_per_unit"] == 2.0
     assert row["net_roe_pct"] == 9.0
     assert row["capital_deployed_rupees"] == 10000.0
@@ -103,10 +103,10 @@ def test_net_roe_summary_separates_unknown_trades_and_rupee_weighted_return():
     rows = [
         {"roe_status": "CALCULATED", "net_roe_pct": 9.0,
          "capital_deployed_rupees": 10000.0, "net_pnl_rupees": 900.0,
-         "cost_basis": "ACTUAL_RECONCILED"},
+         "cost_basis": "BROKER_COSTS_RECONCILED"},
         {"roe_status": "CALCULATED", "net_roe_pct": -5.0,
          "capital_deployed_rupees": 5000.0, "net_pnl_rupees": -250.0,
-         "cost_basis": "ACTUAL_RECONCILED"},
+         "cost_basis": "BROKER_COSTS_RECONCILED"},
         {"roe_status": "NO_FRESH_EXIT_BID"},
     ]
     report = summarize_net_roe(rows)
@@ -203,7 +203,7 @@ def test_explicit_actual_total_can_be_used_without_inventing_breakdown():
         signal(costs={"quantity": 50, "total_cost_rupees": 100.0}),
         [quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)],
     )
-    assert row["cost_basis"] == "ACTUAL_RECONCILED"
+    assert row["cost_basis"] == "BROKER_COSTS_RECONCILED"
     assert row["cost_breakdown_completeness"] == "TOTAL_ONLY"
     assert row["total_cost_rupees"] == 100.0
     assert row["brokerage_rupees"] is None
@@ -219,3 +219,28 @@ def test_upstox_estimated_costs_flag_published_ipft_rate_conflict():
     assert row["cost_basis"] == "UPSTOX_NSE_ESTIMATE"
     assert row["fee_schedule_status"] == "INDICATIVE_IPFT_PAGE_CONFLICT"
     assert "contract note" in row["fee_schedule_note"]
+
+
+
+def test_manual_cost_reconciliation_does_not_mislabel_quote_prices_as_actual_fills():
+    row = calculate_net_option_roe(
+        signal(costs={
+            "quantity": 50,
+            "brokerage_rupees": 20,
+            "other_fees_rupees": 30,
+            "slippage_rupees": 50,
+            "total_cost_rupees": 100,
+        }),
+        [quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)],
+    )
+    assert row["cost_basis"] == "BROKER_COSTS_RECONCILED"
+    assert row["roe_type"] == "QUOTE_BASED_WITH_RECONCILED_COSTS"
+    assert row["price_basis"] == "SIGNAL_TIME_ASK_AND_POST_CLOSE_BID_PROXY_NOT_ACTUAL_FILLS"
+
+
+def test_roe_summary_identifies_quote_based_not_realized_fill_pnl():
+    row = calculate_net_option_roe(
+        signal(), [quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)]
+    )
+    summary = summarize_net_roe([row])
+    assert summary["price_basis"] == "QUOTE_BASED_NOT_REALIZED_FILL_PNL"
