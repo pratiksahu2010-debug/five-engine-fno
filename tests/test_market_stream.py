@@ -112,3 +112,49 @@ def test_ltpc_only_first_packet_has_no_fabricated_order_book():
     assert quote["bid"] is None
     assert quote["ask"] is None
     assert quote["book_received_at_ms"] is None
+
+
+
+def _depth_only_packet(bid, ask):
+    response = pb.FeedResponse()
+    feed = response.feeds["NSE_FO|TEST"]
+    market = feed.fullFeed.marketFF
+    # No last trade has occurred yet; order-book depth is still populated.
+    level = market.marketLevel.bidAskQuote.add()
+    level.bidP = bid
+    level.askP = ask
+    level.bidQ = 20
+    level.askQ = 25
+    return response.SerializeToString()
+
+
+def test_depth_only_market_update_is_retained_without_last_trade():
+    stream = UpstoxMarketStream(Client())
+    stream._consume(_depth_only_packet(99.9, 100.1))
+    quote = stream.quote("NSE_FO|TEST")
+
+    assert quote is not None
+    assert quote["ltp"] is None
+    assert quote["exchange_ts_ms"] == 0
+    assert quote["bid"] == 99.9
+    assert quote["ask"] == 100.1
+    assert quote["bid_qty"] == 20
+    assert quote["ask_qty"] == 25
+    assert quote["book_received_at_ms"] > 0
+    assert quote["received_at_ms"] > 0
+
+
+def test_depth_only_update_preserves_last_trade_fields_but_refreshes_book():
+    stream = UpstoxMarketStream(Client())
+    trade_ts_ms = int(datetime.now(timezone.utc).timestamp() * 1000) - 1000
+    stream._consume(_packet(trade_ts_ms, 99.9, 100.1))
+    first = stream.quote("NSE_FO|TEST")
+    time.sleep(0.01)
+    stream._consume(_depth_only_packet(99.95, 100.05))
+    second = stream.quote("NSE_FO|TEST")
+
+    assert second["ltp"] == first["ltp"] == 100.0
+    assert second["exchange_ts_ms"] == first["exchange_ts_ms"] == trade_ts_ms
+    assert second["bid"] == 99.95
+    assert second["ask"] == 100.05
+    assert second["book_received_at_ms"] > first["book_received_at_ms"]
