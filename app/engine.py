@@ -325,6 +325,7 @@ class Engine:
                 "tsym": candidate.tsym,
                 "strike": candidate.strike,
                 "expiry": candidate.expiry.isoformat(),
+                "lot_size": int(candidate.lot or 0),
                 **candidate_metrics,
             }
         otm_research = contract_candidates.get("OTM")
@@ -392,6 +393,7 @@ class Engine:
         option_tracking["selection_status"] = sig.option.get("selection_status")
         option_tracking["atm_reference"] = sig.option.get("atm_reference")
         option_tracking["primary_moneyness"] = sig.option.get("moneyness")
+        option_tracking["lot_size"] = int(sig.option.get("lot") or 0)
         candidate_tracking = {}
         for label, candidate in (sig.option.get("contract_candidates") or {}).items():
             if not isinstance(candidate, dict) or not candidate.get("instrument_key"):
@@ -414,6 +416,7 @@ class Engine:
                 "tsym": candidate.get("tsym"),
                 "strike": candidate.get("strike"),
                 "expiry": candidate.get("expiry"),
+                "lot_size": int(candidate.get("lot_size") or 0),
             })
             candidate_tracking[label] = candidate_state
         if candidate_tracking:
