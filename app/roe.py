@@ -82,6 +82,11 @@ def estimate_upstox_nse_option_costs(entry_premium, exit_bid, quantity):
     gst = 0.18 * (brokerage + exchange + ipft)
     total = brokerage + exchange + stt + stamp + sebi + ipft + gst
     return {
+        "fee_schedule_status": "INDICATIVE_IPFT_PAGE_CONFLICT",
+        "fee_schedule_note": (
+            "Upstox's published charges page lists IPFT as ₹0.01/crore in its current table "
+            "but also retains ₹0.50/lakh in a legacy section; confirm against the contract note."
+        ),
         "brokerage_rupees": brokerage,
         "exchange_charges_rupees": exchange,
         "stt_rupees": stt,
@@ -216,6 +221,8 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
         "gross_roe_pct": round(gross_roe_pct, 4),
         "cost_per_unit": round(cost_per_unit, 4),
         "cost_basis": cost_basis,
+        "fee_schedule_status": cost_breakdown.get("fee_schedule_status", "BROKER_RECONCILED"),
+        "fee_schedule_note": cost_breakdown.get("fee_schedule_note"),
         "cost_breakdown_completeness": "FULL" if cost_breakdown_complete else "TOTAL_ONLY",
         "quantity_basis": quantity_basis,
         "net_pnl_per_unit": round(net_per_unit, 4),
