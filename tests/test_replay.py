@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import pandas as pd
+import numpy as np
 
 import app.replay as replay
 from app.signal_engines import ema_cross
@@ -144,3 +145,19 @@ def test_engine_a_directional_adx_quality_bands():
     assert ema_cross._directional_adx_profile_ok(-1, 30.0)
     assert ema_cross._directional_adx_profile_ok(-1, 34.99)
     assert not ema_cross._directional_adx_profile_ok(-1, 35.0)
+
+
+
+def test_candidate_positions_match_causal_prefilter_and_respect_sessions():
+    dates = np.array(["2026-12-01"] * 100, dtype=object)
+    dates[51:] = "2026-12-02"
+    signs = np.zeros(100)
+    signs[50:] = 1
+    signs[75:] = -1
+    context = (dates, signs)
+    expected = [
+        pos for pos in range(44, 99)
+        if replay._candidate_engines(pos, context)
+    ]
+    actual = replay._candidate_positions(context, 100).tolist()
+    assert actual == expected
