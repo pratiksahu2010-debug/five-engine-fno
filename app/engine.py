@@ -467,6 +467,7 @@ class Engine:
             except Exception:
                 log.exception("could not read open signals for %s/%s", module, symbol)
                 return []
+        active_rows = []
         for row in rows:
             status, rr = simulate(row, frame, time(15, 15))
             try:
@@ -476,10 +477,17 @@ class Engine:
                 self.store.update_target_times(row["id"], tp1_bars, tp2_bars)
                 if status != row["status"]:
                     self.store.update_outcome(row["id"], status, rr)
+                # TP1 is a partial exit, not a fully closed trade. Keep it in
+                # the active set until breakeven, TP2, SL, or EOD completes it.
+                if status in ("OPEN", "TP1"):
+                    active_rows.append(row)
             except Exception:
                 diag["rejects"]["outcome_tracking_error"] += 1
                 log.exception("outcome tracking write failed for signal id=%s", row.get("id"))
-        return rows
+                # A tracking failure must fail closed: do not stack a new A alert
+                # on top of a signal whose actual state could not be confirmed.
+                active_rows.append(row)
+        return active_rows
 
     def _track_option_quotes(self, rows: list[dict], diag: dict):
         """Track selected and OTM-observation premiums independently; neither gates signals."""
@@ -713,15 +721,21 @@ class Engine:
                 module_open_rows = []
                 for symbol, (frame, features) in prepared.items():
                     state = self.states[symbol]
-                    module_open_rows.extend(self._track_open(
+                    active_rows = self._track_open(
                         module_id, symbol, frame, now, diag, open_by_symbol.get(symbol, [])
-                    ) or [])
+                    ) or []
+                    module_open_rows.extend(active_rows)
                     if self.scanner_lease.lost:
                         diag["rejects"]["scanner_lease_lost"] += 1
                         break
                     if self.paused and not force:
                         diag["scope"] = "paused"
                         diag["rejects"]["paused"] += 1
+                        continue
+                    # Engine A allows only one unfinished trade per underlying.
+                    # OPEN and TP1 both remain active; do not stack fresh alerts.
+                    if module_id == "A" and active_rows:
+                        diag["rejects"]["active_a_trade"] += 1
                         continue
                     cooldown = ENGINE_COOLDOWN_BARS.get(module_id, 0)
                     if cooldown and _cooldown_active(features.bar_ts, self.store.last_signal_ts(module_id, symbol), cooldown):
