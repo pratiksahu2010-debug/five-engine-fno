@@ -154,6 +154,20 @@ def _candidate_engines(pos: int, context) -> set[str]:
     return set()
 
 
+def _candidate_positions(context, frame_length: int) -> np.ndarray:
+    """Return bars that can pass the causal fresh-cross prefilter."""
+    dates, signs = context
+    crossed_up = (signs[1:] > 0) & (signs[:-1] <= 0) & (dates[1:] == dates[:-1])
+    crossed_down = (signs[1:] < 0) & (signs[:-1] >= 0) & (dates[1:] == dates[:-1])
+    crossed = np.zeros(frame_length, dtype=bool)
+    crossed[1:] = crossed_up | crossed_down
+    candidate = crossed.copy()
+    candidate[1:] |= crossed[:-1] & (dates[1:] == dates[:-1])
+    candidate[2:] |= crossed[:-2] & (dates[2:] == dates[:-2])
+    positions = np.flatnonzero(candidate)
+    return positions[(positions >= 44) & (positions < frame_length - 1)]
+
+
 def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
                   info: SymbolInfo, engine_id: str, config: ReplayConfig) -> dict | None:
     """Simulate the same close-based levels used by live outcome tracking.
@@ -310,7 +324,11 @@ def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
     # Engine A permits one live signal per underlying at a time. This mirrors
     # the live scanner guard and prevents overlapping A trades from inflating replay.
     a_active_until = None
-    for pos in range(44, len(enriched) - 1):
+    positions = (
+        _candidate_positions(candidate_context, len(enriched))
+        if candidate_context is not None else range(44, len(enriched) - 1)
+    )
+    for pos in positions:
         bar_end = enriched.index[pos] + pd.Timedelta(minutes=config.candle_minutes)
         if not (time(9, 20) <= bar_end.time() <= time(15, 0)):
             continue
@@ -318,11 +336,6 @@ def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
             _candidate_engines(pos, candidate_context)
             if candidate_context is not None else set(selected)
         )
-        # The prefilter is a causal EMA-cross mask. If none of the selected
-        # engines can possibly trigger on this bar, avoid constructing all
-        # indicator Features and validating a 45-bar window unnecessarily.
-        if candidate_context is not None and not (set(selected) & candidates):
-            continue
         features = _features_at(enriched, pos, config.candle_minutes)
         if features is None:
             continue
