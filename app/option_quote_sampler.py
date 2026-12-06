@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import math
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -123,15 +124,14 @@ class OptionQuoteSampler:
                 book_received_stamp_ms = int(raw.get("book_received_at_ms") or 0)
                 if book_received_stamp_ms > received_stamp_ms:
                     book_received_stamp_ms = 0
-                ltp = float(raw.get("ltp") or 0)
-                if trade_stamp_ms <= 0 or received_stamp_ms <= 0 or ltp <= 0:
+                if received_stamp_ms <= 0:
                     continue
                 age = now.timestamp() - received_stamp_ms / 1000.0
                 # Receipt time measures freshness of the actual feed update.
                 # Reject future receipt times and implausibly future trade times.
                 if age < 0 or age > self.max_quote_age_sec:
                     continue
-                if trade_stamp_ms > received_stamp_ms + 5000:
+                if trade_stamp_ms > 0 and trade_stamp_ms > received_stamp_ms + 5000:
                     continue
                 sample_key = (signal["signal_id"], instrument_key)
                 with self._lock:
@@ -140,13 +140,37 @@ class OptionQuoteSampler:
                 bid = raw.get("bid")
                 ask = raw.get("ask")
                 try:
-                    bid = float(bid) if bid is not None and float(bid) > 0 else None
-                except (TypeError, ValueError):
+                    bid = float(bid) if bid is not None and math.isfinite(float(bid)) and float(bid) > 0 else None
+                except (TypeError, ValueError, OverflowError):
                     bid = None
                 try:
-                    ask = float(ask) if ask is not None and float(ask) > 0 else None
-                except (TypeError, ValueError):
+                    ask = float(ask) if ask is not None and math.isfinite(float(ask)) and float(ask) > 0 else None
+                except (TypeError, ValueError, OverflowError):
                     ask = None
+
+                def positive_quantity(value):
+                    try:
+                        number = float(value)
+                        return int(number) if math.isfinite(number) and number >= 1 else None
+                    except (TypeError, ValueError, OverflowError):
+                        return None
+
+                bid_qty = positive_quantity(raw.get("bid_qty"))
+                ask_qty = positive_quantity(raw.get("ask_qty"))
+                try:
+                    last_price = float(raw.get("ltp"))
+                    ltp = last_price if trade_stamp_ms > 0 and math.isfinite(last_price) and last_price > 0 else None
+                except (TypeError, ValueError, OverflowError):
+                    ltp = None
+                has_fresh_trade = trade_stamp_ms > 0 and ltp is not None
+                has_order_book = (
+                    (bid is not None and bid_qty is not None)
+                    or (ask is not None and ask_qty is not None)
+                )
+                # A fresh order-book update is useful even when no trade occurred.
+                # Never require LTP to save an otherwise valid depth observation.
+                if not has_fresh_trade and not has_order_book:
+                    continue
                 spread_pct = (
                     (ask - bid) / ((ask + bid) / 2.0) * 100.0
                     if bid is not None and ask is not None and ask >= bid else None
@@ -171,14 +195,16 @@ class OptionQuoteSampler:
                         ).isoformat() if book_received_stamp_ms > 0 else None
                     ),
                     "book_quote_age_sec": book_age_sec,
-                    "exchange_trade_timestamp": datetime.fromtimestamp(
-                        trade_stamp_ms / 1000.0, tz=timezone.utc
-                    ).isoformat(),
+                    "exchange_trade_timestamp": (
+                        datetime.fromtimestamp(
+                            trade_stamp_ms / 1000.0, tz=timezone.utc
+                        ).isoformat() if trade_stamp_ms > 0 else None
+                    ),
                     "bid": bid,
                     "ask": ask,
                     "ltp": ltp,
-                    "bid_qty": raw.get("bid_qty"),
-                    "ask_qty": raw.get("ask_qty"),
+                    "bid_qty": bid_qty,
+                    "ask_qty": ask_qty,
                     "volume": raw.get("volume"),
                     "open_interest": raw.get("oi"),
                     "spread_pct": spread_pct,
