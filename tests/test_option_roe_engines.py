@@ -33,6 +33,7 @@ def test_same_net_roe_calculation_supports_both_retained_engines():
         "instrument_key": "A_ITM",
         "quote_received_at": "2026-12-01T10:00:01+05:30",
         "quote_timestamp": "2026-12-01T10:00:01+05:30",
+        "book_received_at": "2026-12-01T10:00:01+05:30",
         "bid": 110.0,
         "bid_qty": 50,
         "quote_age_sec": 1,
