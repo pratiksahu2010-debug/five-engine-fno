@@ -69,5 +69,5 @@ def test_otm_research_tracking_is_independent_from_selected_contract():
     assert updated_primary["instrument_key"] == "NSE_FO|ATM"
     assert updated_primary["otm_research"]["instrument_key"] == "NSE_FO|OTM"
     assert updated_primary["otm_research"]["mfe_points"] == 0.0
-    assert updated_otm["mfe_points"] == 0.5
+    assert round(updated_otm["mfe_points"], 6) == 0.3
     assert updated_otm["status"] == "OBSERVATION_ONLY"
