@@ -75,6 +75,7 @@ def test_net_roe_uses_actual_reconciled_costs_when_available():
         [quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)],
     )
     assert row["cost_basis"] == "BROKER_COSTS_RECONCILED"
+    assert row["cost_breakdown_completeness"] == "AGGREGATED_OTHER_FEES"
     assert row["cost_per_unit"] == 2.0
     assert row["net_roe_pct"] == 9.0
     assert row["capital_deployed_rupees"] == 10000.0
