@@ -58,3 +58,44 @@ def test_engine_dispatches_only_a_and_hybrid(monkeypatch):
     assert result["A"]["scope"] == "disabled"
     assert result["HYBRID"]["rejects"]["fixture_reject"] == 1
     assert engine.last_cycle_error == ""
+
+
+
+def test_engine_a_fails_closed_when_open_signal_state_cannot_be_loaded(monkeypatch):
+    class BrokenStore(FakeStore):
+        def open_signals(self, day, module=None, symbol=None):
+            raise RuntimeError("database unavailable")
+
+    engine = engine_module.Engine(
+        SimpleNamespace(), BrokenStore(), notify=lambda *a, **k: True,
+    )
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "FNO", tick=0.05)
+    engine.states = {"RELIANCE": engine_module.SymbolState(info)}
+    engine.uni = SimpleNamespace(ready=True)
+    engine.scanner_lease = FakeLease()
+    now = datetime.fromisoformat("2026-12-01T10:36:06+05:30")
+    expected = engine_module.latest_eligible_bar(now)
+    index = pd.date_range(end=expected, periods=45, freq="5min")
+    frame = pd.DataFrame({
+        "open":100.0, "high":101.0, "low":99.0,
+        "close":100.0, "volume":1000.0,
+    }, index=index)
+    features = SimpleNamespace(bar_ts=expected, bar_end=expected + timedelta(minutes=5))
+    monkeypatch.setattr(engine, "ensure_universe", lambda _now: None)
+    monkeypatch.setattr(engine, "_load_many", lambda _now, _expected: {"RELIANCE": frame})
+    monkeypatch.setattr(engine_module, "add_indicators", lambda value: value)
+    monkeypatch.setattr(engine_module, "compute_features", lambda _frame, _minimum: features)
+    monkeypatch.setattr(engine, "_track_open", lambda *args: [])
+    monkeypatch.setattr(engine, "_track_option_quotes", lambda *args: None)
+    monkeypatch.setattr(engine, "_deliver_pending", lambda *args: None)
+    monkeypatch.setattr(engine_module.config, "ENTRY_TRAINING_ENABLED", False)
+    monkeypatch.setitem(engine_module.ENGINE_ENABLED, "A", True)
+    called = []
+    monkeypatch.setattr(
+        engine_module.MODULES["A"], "evaluate",
+        lambda *args: (called.append("A") or (None, "fixture_reject")),
+    )
+
+    result = engine.run_boundary(now, only="A")
+    assert called == []
+    assert result["A"]["rejects"]["open_signal_state_unavailable"] == 1
