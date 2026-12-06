@@ -41,6 +41,7 @@ def quote(key, stamp, bid, age=1):
         "bid": bid,
         "ask": bid + 0.2,
         "quote_age_sec": age,
+        "book_quote_age_sec": age,
     }
 
 
