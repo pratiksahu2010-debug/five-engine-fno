@@ -21,6 +21,7 @@ def signal(closed_at="2026-12-01T10:00:00+05:30", costs=None):
                     "entry_price": 200.0,
                     "entry_source": "ASK",
                     "estimated_total_cost_pct": 0.5,
+                    "lot_size": 50,
                 },
                 "OTM": {
                     "status": "OBSERVATION_ONLY",
@@ -56,7 +57,7 @@ def test_net_roe_uses_selected_contract_ask_entry_and_fresh_bid_exit():
     assert row["exit_bid"] == 220.0
     assert row["gross_roe_pct"] == 10.0
     assert row["cost_basis"] == "ESTIMATED"
-    assert row["net_roe_pct"] == 9.5
+    assert row["net_roe_pct"] == 9.2717
 
 
 def test_net_roe_uses_actual_reconciled_costs_when_available():
