@@ -31,7 +31,7 @@ from .scanner_lease import ScannerLease
 from .signal_engines import ema_cross, hybrid
 from .telegram import format_signal, send
 from .tracker import measure_excursions, measure_target_times, simulate
-from .universe import Universe, build_universe, nearby_options
+from .universe import Universe, build_universe, option_moneyness_candidates
 
 log = logging.getLogger("engine")
 OHLCV = ["open", "high", "low", "close", "volume"]
@@ -233,30 +233,44 @@ class Engine:
         return result
 
     def _option_for(self, sig: Signal, now: datetime):
+        """Select only ATM/one-ITM contracts; observe one OTM contract separately."""
         if not self.uni or not sig.info:
             return None
         underlying = sig.info.underlying or sig.info.symbol
-        candidates = nearby_options(
-            self.uni, underlying, sig.entry, sig.side, now, candidate_count=5,
+        candidates_by_type = option_moneyness_candidates(
+            self.uni, underlying, sig.entry, sig.side, now,
         )
-        if not candidates:
+        primary = [
+            (label, candidates_by_type.get(label))
+            for label in ("ATM", "ITM")
+            if candidates_by_type.get(label) is not None
+        ]
+        otm = candidates_by_type.get("OTM")
+        if not primary:
             return None
-        atm = candidates[0]
+
+        quote_candidates = [rec for _label, rec in primary]
+        if otm is not None:
+            quote_candidates.append(otm)
         quotes = {}
         if config.OPTION_MARKET_SNAPSHOT or config.OPTION_LIQUIDITY_CHECKS or OPTION_PREMIUM_TRACKING:
             try:
-                quotes = self.client.full_quotes([item.key for item in candidates]) or {}
+                quotes = self.client.full_quotes([item.key for item in quote_candidates]) or {}
             except Exception as exc:
                 log.warning("option quote batch failed for %s: %s", sig.symbol, type(exc).__name__)
-        valid = []
-        metrics_by_key = {}
-        for candidate in candidates:
+
+        def metrics_for(candidate):
             raw = quotes.get(candidate.key)
             if raw is None:
                 raw = next((value for value in quotes.values()
                             if isinstance(value, dict)
                             and value.get("instrument_token") == candidate.key), None)
-            metrics = snapshot_metrics(raw) if isinstance(raw, dict) else {}
+            return snapshot_metrics(raw) if isinstance(raw, dict) else {}
+
+        valid = []
+        metrics_by_key = {}
+        for label, candidate in primary:
+            metrics = metrics_for(candidate)
             metrics_by_key[candidate.key] = metrics
             ok, _reason = validate_option_liquidity(
                 metrics, config.OPTION_MIN_VOLUME, config.OPTION_MIN_OI,
@@ -268,22 +282,43 @@ class Engine:
                     -int(metrics.get("volume") or 0),
                     -int(metrics.get("oi") or 0),
                     abs(float(candidate.strike) - float(sig.entry)),
-                    candidate,
+                    0 if label == "ATM" else 1,
+                    label, candidate,
                 ))
+
         if valid:
-            selected = min(valid, key=lambda item: item[:4])[4]
+            selected_row = min(valid, key=lambda item: item[:5])
+            selected_label, selected = selected_row[5], selected_row[6]
             status = "LIQUIDITY_VERIFIED"
         else:
             if config.OPTION_LIQUIDITY_CHECKS:
                 return None
-            selected = atm
-            status = "ATM_FALLBACK_UNVERIFIED"
+            selected_label, selected = primary[0]
+            status = "ATM_FALLBACK_UNVERIFIED" if selected_label == "ATM" else "ITM_FALLBACK_UNVERIFIED"
+
         metrics = metrics_by_key.get(selected.key, {})
+        otm_research = None
+        if otm is not None:
+            otm_metrics = metrics_by_key.get(otm.key)
+            if otm_metrics is None:
+                otm_metrics = metrics_for(otm)
+            # This contract is recorded for comparison only. It is never selected,
+            # subscribed for premium tracking, or used to determine signal levels.
+            otm_research = {
+                "status": "OBSERVATION_ONLY",
+                "tsym": otm.tsym,
+                "strike": otm.strike,
+                "expiry": otm.expiry.isoformat(),
+                **otm_metrics,
+            }
+
         return {
             "tsym": selected.tsym, "lot": selected.lot, "strike": selected.strike,
             "expiry": selected.expiry.isoformat(), "_key": selected.key,
             "selection_status": status,
+            "moneyness": selected_label,
             "atm_reference": "FUTURES_PROXY" if sig.info.is_index else "CASH_SPOT",
+            "otm_research": otm_research,
             **metrics,
         }
 
