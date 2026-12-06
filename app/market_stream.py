@@ -361,11 +361,12 @@ class UpstoxMarketStream:
                     quote["ask"] = float(levels[0].askP)
                     quote["bid_qty"] = int(levels[0].bidQ)
                     quote["ask_qty"] = int(levels[0].askQ)
-                quote["implied_volatility"] = float(market_body.iv)
-                quote["delta"] = float(market_body.optionGreeks.delta)
-                quote["gamma"] = float(market_body.optionGreeks.gamma)
-                quote["theta"] = float(market_body.optionGreeks.theta)
-                quote["vega"] = float(market_body.optionGreeks.vega)
+                quote["implied_volatility"] = float(market_body.iv) if market_body.iv > 0 else None
+                if market_body.HasField("optionGreeks"):
+                    quote["delta"] = float(market_body.optionGreeks.delta)
+                    quote["gamma"] = float(market_body.optionGreeks.gamma)
+                    quote["theta"] = float(market_body.optionGreeks.theta)
+                    quote["vega"] = float(market_body.optionGreeks.vega)
             elif first_level_body is not None:
                 quote["volume"] = int(first_level_body.vtt)
                 quote["oi"] = float(first_level_body.oi)
@@ -373,11 +374,12 @@ class UpstoxMarketStream:
                 quote["ask"] = float(first_level_body.firstDepth.askP)
                 quote["bid_qty"] = int(first_level_body.firstDepth.bidQ)
                 quote["ask_qty"] = int(first_level_body.firstDepth.askQ)
-                quote["implied_volatility"] = float(first_level_body.iv)
-                quote["delta"] = float(first_level_body.optionGreeks.delta)
-                quote["gamma"] = float(first_level_body.optionGreeks.gamma)
-                quote["theta"] = float(first_level_body.optionGreeks.theta)
-                quote["vega"] = float(first_level_body.optionGreeks.vega)
+                quote["implied_volatility"] = float(first_level_body.iv) if first_level_body.iv > 0 else None
+                if first_level_body.HasField("optionGreeks"):
+                    quote["delta"] = float(first_level_body.optionGreeks.delta)
+                    quote["gamma"] = float(first_level_body.optionGreeks.gamma)
+                    quote["theta"] = float(first_level_body.optionGreeks.theta)
+                    quote["vega"] = float(first_level_body.optionGreeks.vega)
             updates[key] = quote
 
         with self._lock:
