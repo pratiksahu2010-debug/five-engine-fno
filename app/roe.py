@@ -1,0 +1,200 @@
+"""Premium-based net ROE for completed option-buy signals.
+
+The calculation is deliberately separate from underlying-price replay. It uses
+an ask-side entry reference, a fresh bid-side exit quote after the signal closes,
+and actual reconciled costs when available; otherwise it labels costs estimated.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import math
+
+
+def _number(value):
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return None
+    return result if math.isfinite(result) else None
+
+
+def _mapping(value):
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        import json
+        try:
+            result = json.loads(value)
+            return result if isinstance(result, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+    return {}
+
+
+def _timestamp(value):
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        try:
+            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def selected_option_state(signal):
+    """Return the selected ATM/ITM contract state, never an OTM observation."""
+    tracking = _mapping(signal.get("option_tracking"))
+    candidates = _mapping(tracking.get("contract_research"))
+    for label in ("ATM", "ITM"):
+        candidate = _mapping(candidates.get(label))
+        if candidate.get("instrument_key") and candidate.get("status") == "SELECTED":
+            return candidate, label
+    if tracking.get("instrument_key") and tracking.get("entry_price") is not None:
+        return tracking, tracking.get("primary_moneyness", "PRIMARY")
+    return {}, None
+
+
+def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
+    """Calculate completed option-buy ROE from entry ask to post-close bid.
+
+    Actual manually reconciled costs override estimated round-trip cost percent.
+    Missing entry, close timestamp, or prompt post-close bid means ROE is unknown;
+    it is never filled using a later MFE or stale quote.
+    """
+    state, moneyness = selected_option_state(signal)
+    if not state:
+        return {"roe_status": "NO_SELECTED_CONTRACT", "moneyness": moneyness}
+
+    entry = _number(state.get("entry_price"))
+    if entry is None or entry <= 0:
+        return {"roe_status": "NO_FRESH_ENTRY_QUOTE", "moneyness": moneyness}
+
+    closed_at = _timestamp(signal.get("closed_at"))
+    if closed_at is None:
+        return {"roe_status": "SIGNAL_NOT_CLOSED", "moneyness": moneyness}
+
+    instrument_key = state.get("instrument_key")
+    candidates = []
+    for quote in quote_rows or []:
+        if instrument_key and quote.get("instrument_key") != instrument_key:
+            continue
+        stamp = _timestamp(quote.get("quote_timestamp") or quote.get("quote_received_at"))
+        if stamp is None or stamp < closed_at:
+            continue
+        delay = (stamp - closed_at).total_seconds()
+        if delay > max_exit_delay_sec:
+            continue
+        age = _number(quote.get("quote_age_sec"))
+        bid = _number(quote.get("bid"))
+        if age is None or age < 0 or age > 20 or bid is None or bid <= 0:
+            continue
+        candidates.append((delay, stamp, bid, quote))
+    if not candidates:
+        return {
+            "roe_status": "NO_FRESH_EXIT_BID",
+            "moneyness": moneyness,
+            "entry_premium": entry,
+            "closed_at": closed_at.isoformat(),
+        }
+
+    delay, exit_stamp, exit_bid, quote = min(candidates, key=lambda item: (item[0], item[1]))
+    gross_per_unit = exit_bid - entry
+    gross_roe_pct = gross_per_unit / entry * 100.0
+
+    actual = _mapping(signal.get("actual_option_costs"))
+    quantity = _number(actual.get("quantity"))
+    total_actual_cost = _number(actual.get("total_cost_rupees"))
+    if total_actual_cost is None:
+        parts = [
+            _number(actual.get("brokerage_rupees")) or 0.0,
+            _number(actual.get("other_fees_rupees")) or 0.0,
+            _number(actual.get("slippage_rupees")) or 0.0,
+        ]
+        total_actual_cost = sum(parts) if actual else None
+
+    if quantity is not None and quantity > 0 and total_actual_cost is not None and total_actual_cost >= 0:
+        cost_per_unit = total_actual_cost / quantity
+        cost_basis = "ACTUAL_RECONCILED"
+    else:
+        estimated_pct = _number(state.get("estimated_total_cost_pct"))
+        if estimated_pct is None or estimated_pct < 0:
+            return {
+                "roe_status": "COST_DATA_MISSING",
+                "moneyness": moneyness,
+                "entry_premium": entry,
+                "exit_bid": exit_bid,
+                "gross_roe_pct": gross_roe_pct,
+            }
+        cost_per_unit = entry * estimated_pct / 100.0
+        cost_basis = "ESTIMATED"
+
+    net_per_unit = gross_per_unit - cost_per_unit
+    net_roe_pct = net_per_unit / entry * 100.0
+    capital = entry * quantity if quantity is not None and quantity > 0 else None
+    net_pnl = net_per_unit * quantity if quantity is not None and quantity > 0 else None
+    return {
+        "roe_status": "CALCULATED",
+        "moneyness": moneyness,
+        "instrument_key": instrument_key,
+        "entry_premium": round(entry, 4),
+        "entry_source": state.get("entry_source"),
+        "exit_bid": round(exit_bid, 4),
+        "exit_quote_timestamp": exit_stamp.isoformat(),
+        "exit_quote_delay_sec": round(delay, 3),
+        "gross_pnl_per_unit": round(gross_per_unit, 4),
+        "gross_roe_pct": round(gross_roe_pct, 4),
+        "cost_per_unit": round(cost_per_unit, 4),
+        "cost_basis": cost_basis,
+        "net_pnl_per_unit": round(net_per_unit, 4),
+        "net_roe_pct": round(net_roe_pct, 4),
+        "quantity": int(quantity) if quantity is not None and quantity > 0 else None,
+        "capital_deployed_rupees": round(capital, 2) if capital is not None else None,
+        "net_pnl_rupees": round(net_pnl, 2) if net_pnl is not None else None,
+        "exit_quote_age_sec": round(_number(quote.get("quote_age_sec")), 3),
+    }
+
+
+def summarize_net_roe(rows):
+    """Summarize only completed premium trades with a calculated net ROE."""
+    calculated = [row for row in rows if row.get("roe_status") == "CALCULATED"]
+    returns = [_number(row.get("net_roe_pct")) for row in calculated]
+    returns = [value for value in returns if value is not None]
+    wins = [value for value in returns if value > 0]
+    losses = [value for value in returns if value < 0]
+    capital_rows = [row for row in calculated
+                    if _number(row.get("capital_deployed_rupees")) is not None
+                    and _number(row.get("net_pnl_rupees")) is not None]
+    total_capital = sum(float(row["capital_deployed_rupees"]) for row in capital_rows)
+    total_pnl = sum(float(row["net_pnl_rupees"]) for row in capital_rows)
+    gross_profit = sum(float(row["net_pnl_rupees"]) for row in capital_rows
+                       if float(row["net_pnl_rupees"]) > 0)
+    gross_loss = abs(sum(float(row["net_pnl_rupees"]) for row in capital_rows
+                         if float(row["net_pnl_rupees"]) < 0))
+    return {
+        "signals": len(rows),
+        "calculated_trades": len(calculated),
+        "unavailable_trades": len(rows) - len(calculated),
+        "win_rate_pct": round(100 * len(wins) / len(returns), 2) if returns else None,
+        "average_net_roe_pct": round(sum(returns) / len(returns), 4) if returns else None,
+        "median_net_roe_pct": round(sorted(returns)[len(returns) // 2], 4) if returns else None,
+        "total_capital_deployed_rupees": round(total_capital, 2) if capital_rows else None,
+        "total_net_pnl_rupees": round(total_pnl, 2) if capital_rows else None,
+        "capital_turnover_weighted_net_roe_pct": (
+            round(total_pnl / total_capital * 100.0, 4) if total_capital > 0 else None
+        ),
+        "profit_factor": (
+            round(gross_profit / gross_loss, 4) if gross_loss > 0
+            else (None if gross_profit == 0 else "inf")
+        ) if capital_rows else None,
+        "cost_basis": (
+            "ACTUAL_RECONCILED" if any(row.get("cost_basis") == "ACTUAL_RECONCILED"
+                                       for row in calculated) else "ESTIMATED"
+        ) if calculated else None,
+        "portfolio_roe_note": (
+            "Capital-turnover-weighted trade ROE, not account-level portfolio ROE; "
+            "concurrent exposure and account sizing are not modelled."
+        ),
+    }
