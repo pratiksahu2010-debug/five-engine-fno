@@ -7,6 +7,7 @@ The old Normal-only state machine is intentionally not imported or used.
 from __future__ import annotations
 
 import logging
+import copy
 import threading
 from collections import Counter
 import time as _time
@@ -297,21 +298,22 @@ class Engine:
             status = "ATM_FALLBACK_UNVERIFIED" if selected_label == "ATM" else "ITM_FALLBACK_UNVERIFIED"
 
         metrics = metrics_by_key.get(selected.key, {})
-        otm_research = None
-        if otm is not None:
-            otm_metrics = metrics_by_key.get(otm.key)
-            if otm_metrics is None:
-                otm_metrics = metrics_for(otm)
-            # This contract is observed for comparison only. It is never selected
-            # as the primary alert contract or used to determine signal levels.
-            otm_research = {
-                "status": "OBSERVATION_ONLY",
-                "instrument_key": otm.key,
-                "tsym": otm.tsym,
-                "strike": otm.strike,
-                "expiry": otm.expiry.isoformat(),
-                **otm_metrics,
+        contract_candidates = {}
+        for label, candidate in candidates_by_type.items():
+            if candidate is None:
+                continue
+            candidate_metrics = metrics_by_key.get(candidate.key)
+            if candidate_metrics is None:
+                candidate_metrics = metrics_for(candidate)
+            contract_candidates[label] = {
+                "status": "SELECTED" if candidate.key == selected.key else "OBSERVATION_ONLY",
+                "instrument_key": candidate.key,
+                "tsym": candidate.tsym,
+                "strike": candidate.strike,
+                "expiry": candidate.expiry.isoformat(),
+                **candidate_metrics,
             }
+        otm_research = contract_candidates.get("OTM")
 
         return {
             "tsym": selected.tsym, "lot": selected.lot, "strike": selected.strike,
@@ -320,6 +322,7 @@ class Engine:
             "moneyness": selected_label,
             "atm_reference": "FUTURES_PROXY" if sig.info.is_index else "CASH_SPOT",
             "otm_research": otm_research,
+            "contract_candidates": contract_candidates,
             **metrics,
         }
 
@@ -329,10 +332,18 @@ class Engine:
             diag["rejects"]["option_unavailable"] += 1
             return False
         option_keys_to_add = [sig.option.get("_key")]
-        otm_observation = sig.option.get("otm_research")
-        if isinstance(otm_observation, dict):
-            option_keys_to_add.append(otm_observation.get("instrument_key"))
-        option_keys_to_add = [key for key in option_keys_to_add if key]
+        contract_candidates = sig.option.get("contract_candidates") or {}
+        if isinstance(contract_candidates, dict):
+            option_keys_to_add.extend(
+                candidate.get("instrument_key")
+                for candidate in contract_candidates.values()
+                if isinstance(candidate, dict)
+            )
+        else:
+            otm_observation = sig.option.get("otm_research")
+            if isinstance(otm_observation, dict):
+                option_keys_to_add.append(otm_observation.get("instrument_key"))
+        option_keys_to_add = list(dict.fromkeys(key for key in option_keys_to_add if key))
         if option_keys_to_add and self.market_stream is not None:
             missing_keys = [key for key in option_keys_to_add if key not in self._stream_keys]
             if missing_keys:
@@ -367,6 +378,32 @@ class Engine:
         option_tracking["selection_status"] = sig.option.get("selection_status")
         option_tracking["atm_reference"] = sig.option.get("atm_reference")
         option_tracking["primary_moneyness"] = sig.option.get("moneyness")
+        candidate_tracking = {}
+        for label, candidate in (sig.option.get("contract_candidates") or {}).items():
+            if not isinstance(candidate, dict) or not candidate.get("instrument_key"):
+                continue
+            if OPTION_PREMIUM_TRACKING:
+                candidate_state = initial_option_tracking(
+                    candidate["instrument_key"], candidate,
+                    config.OPTION_MAX_QUOTE_AGE_SEC,
+                    config.OPTION_EST_ROUND_TRIP_FEE_PCT,
+                    config.OPTION_EST_SLIPPAGE_BPS_PER_SIDE,
+                )
+            else:
+                candidate_state = {
+                    "instrument_key": candidate["instrument_key"],
+                    "tracking_status": "DISABLED",
+                }
+            candidate_state.update({
+                "moneyness": label,
+                "status": "SELECTED" if candidate.get("status") == "SELECTED" else "OBSERVATION_ONLY",
+                "tsym": candidate.get("tsym"),
+                "strike": candidate.get("strike"),
+                "expiry": candidate.get("expiry"),
+            })
+            candidate_tracking[label] = candidate_state
+        if candidate_tracking:
+            option_tracking["contract_research"] = candidate_tracking
         otm = sig.option.get("otm_research")
         if isinstance(otm, dict) and otm.get("instrument_key"):
             if OPTION_PREMIUM_TRACKING:
@@ -447,16 +484,22 @@ class Engine:
             tracking_by_id[row["id"]] = tracking
             primary_key = tracking.get("instrument_key")
             if primary_key:
-                keyed.append((row, primary_key, tracking, "primary"))
+                keyed.append((row, primary_key, tracking, "primary", None))
+            candidate_tracking = tracking.get("contract_research") or {}
+            if isinstance(candidate_tracking, dict):
+                for label, candidate_state in candidate_tracking.items():
+                    if isinstance(candidate_state, dict) and candidate_state.get("instrument_key"):
+                        keyed.append((row, candidate_state["instrument_key"], candidate_state,
+                                      "contract_research", label))
             otm_tracking = tracking.get("otm_research") or {}
-            if isinstance(otm_tracking, dict) and otm_tracking.get("instrument_key"):
-                keyed.append((row, otm_tracking["instrument_key"], otm_tracking, "otm_research"))
+            if not candidate_tracking and isinstance(otm_tracking, dict) and otm_tracking.get("instrument_key"):
+                keyed.append((row, otm_tracking["instrument_key"], otm_tracking, "otm_research", None))
         if not keyed:
             return
 
         snapshots = {}
         if self.market_stream is not None:
-            for _row, key, _tracking, _slot in keyed:
+            for _row, key, _tracking, _slot, _label in keyed:
                 try:
                     raw = stream_quote_snapshot(self.market_stream.quote(key))
                     if raw:
@@ -464,7 +507,7 @@ class Engine:
                 except Exception:
                     log.debug("stream option quote unavailable for %s", key)
         rest_keys = []
-        for _row, key, _tracking, _slot in keyed:
+        for _row, key, _tracking, _slot, _label in keyed:
             raw = snapshots.get(key)
             metrics = snapshot_metrics(raw) if raw else {}
             age = metrics.get("quote_age_sec")
@@ -486,26 +529,34 @@ class Engine:
                 log.warning("option premium tracking REST fallback failed: %s", type(exc).__name__)
 
         updates = {}
-        for row, key, old_slot, slot in keyed:
+        for row, key, old_slot, slot, label in keyed:
             raw = snapshots.get(key)
             if raw is None:
                 continue
             metrics = snapshot_metrics(raw)
+            root = updates.setdefault(row["id"], copy.deepcopy(tracking_by_id[row["id"]]))
             if slot == "primary":
-                root = updates.setdefault(row["id"], dict(tracking_by_id[row["id"]]))
                 updated = update_option_tracking(root, metrics, config.OPTION_MAX_QUOTE_AGE_SEC)
                 if updated != root:
                     root.clear()
                     root.update(updated)
+            elif slot == "contract_research":
+                research = root.get("contract_research") or {}
+                old_nested = research.get(label) or old_slot
+                updated_nested = update_option_tracking(
+                    old_nested, metrics, config.OPTION_MAX_QUOTE_AGE_SEC,
+                )
+                updated_nested["status"] = old_nested.get("status", "OBSERVATION_ONLY")
+                updated_nested["moneyness"] = label
+                research[label] = updated_nested
+                root["contract_research"] = research
             else:
-                root = updates.setdefault(row["id"], dict(tracking_by_id[row["id"]]))
                 old_nested = root.get("otm_research") or old_slot
                 updated_nested = update_option_tracking(
                     old_nested, metrics, config.OPTION_MAX_QUOTE_AGE_SEC,
                 )
                 updated_nested["status"] = "OBSERVATION_ONLY"
-                if updated_nested != old_nested:
-                    root["otm_research"] = updated_nested
+                root["otm_research"] = updated_nested
 
         for row in rows:
             updated = updates.get(row.get("id"))

@@ -23,12 +23,22 @@ The selected primary contract and the OTM observation are tracked separately whi
 - Initial long-option entry reference uses the ask when the quote is fresh; LTP is a tagged fallback.
 - Subsequent marks prefer the bid, representing a more conservative liquidation-side reference.
 - Quote age and exchange timestamp ordering are checked.
-- MFE/MAE and configured estimated costs are recorded independently for primary and OTM.
+- MFE/MAE and configured estimated costs are recorded independently for ATM, ITM and OTM candidates.
 - OTM data is labelled `OBSERVATION_ONLY`; it is not an executed trade or a simulated fill.
+
+## Exporting captured observations
+
+After the all-candidate tracking change is merged and deployed, the stored observations can be exported read-only from Neon:
+
+```bash
+DATABASE_URL='your-Neon-connection-string' python scripts/export_option_research.py --out engine_a_option_research.csv
+```
+
+The CSV contains one row per signal and candidate (ATM, ITM or OTM), including quote freshness, entry reference, bid-side MFE/MAE, quote sample count and the candidate's selected/observation-only status. The exporter performs SELECT only; it does not alter the database or contact Upstox.
 
 ## What is not yet validated
 
-This is not a premium-based historical backtest. Current underlying OHLCV replay cannot prove option profitability. Before choosing ATM versus ITM, or deciding whether OTM deserves promotion, obtain historical option candles and preferably quote/depth snapshots with:
+This is not a premium-based historical backtest. The quote tracker records live observations only while a signal is open; current underlying OHLCV replay cannot prove option profitability. Before choosing ATM versus ITM, or deciding whether OTM deserves promotion, obtain historical option candles and preferably quote/depth snapshots with:
 - instrument key, underlying, CE/PE, strike and expiry;
 - timestamped bid, ask, LTP, volume and open interest;
 - implied volatility and delta where available;
