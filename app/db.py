@@ -317,6 +317,25 @@ MIGRATIONS = (
     (7, "option_premium_and_actual_costs", """ALTER TABLE signals
         ADD COLUMN IF NOT EXISTS option_tracking JSONB NOT NULL DEFAULT '{}'::jsonb;
         ALTER TABLE signals ADD COLUMN IF NOT EXISTS actual_option_costs JSONB NOT NULL DEFAULT '{}'::jsonb"""),
+    (10, "option_quote_observation_tape", """
+        CREATE TABLE IF NOT EXISTS option_quote_observations (
+            id BIGSERIAL PRIMARY KEY,
+            signal_id BIGINT NOT NULL REFERENCES signals(id) ON DELETE CASCADE,
+            module TEXT, symbol TEXT, side TEXT, underlying_entry DOUBLE PRECISION,
+            moneyness TEXT NOT NULL, candidate_status TEXT, instrument_key TEXT NOT NULL,
+            quote_timestamp TIMESTAMPTZ NOT NULL, bid DOUBLE PRECISION, ask DOUBLE PRECISION,
+            ltp DOUBLE PRECISION, bid_qty BIGINT, ask_qty BIGINT, volume BIGINT,
+            open_interest BIGINT, spread_pct DOUBLE PRECISION, quote_age_sec DOUBLE PRECISION,
+            implied_volatility DOUBLE PRECISION, delta DOUBLE PRECISION, gamma DOUBLE PRECISION,
+            theta DOUBLE PRECISION, vega DOUBLE PRECISION,
+            recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            UNIQUE (signal_id, instrument_key, quote_timestamp)
+        );
+        CREATE INDEX IF NOT EXISTS idx_option_quote_research
+            ON option_quote_observations (module, side, moneyness, quote_timestamp);
+        CREATE INDEX IF NOT EXISTS idx_option_quote_signal
+            ON option_quote_observations (signal_id, quote_timestamp);
+    """),
     (9, "actor_cqrs_event_store", """
         CREATE TABLE IF NOT EXISTS domain_events (
             event_id TEXT PRIMARY KEY,
@@ -433,6 +452,8 @@ class MemoryStore:
         self.domain_events: list = []
         self.event_ids: set = set()
         self.actor_snapshots: dict = {}
+        self.option_quote_observations: list = []
+        self.option_quote_observation_keys: set = set()
 
     def init(self):
         pass
@@ -615,6 +636,19 @@ class MemoryStore:
                     if bars_to_tp2 is not None and row.get("bars_to_tp2") is None:
                         row["bars_to_tp2"] = int(bars_to_tp2)
                     return
+
+    def add_option_quote_observations(self, observations: list[dict]) -> int:
+        """Append deduplicated, timestamped option quote observations for offline research."""
+        inserted = 0
+        with self.lock:
+            for item in observations or []:
+                key = (int(item["signal_id"]), item["instrument_key"], str(item["quote_timestamp"]))
+                if key in self.option_quote_observation_keys:
+                    continue
+                self.option_quote_observation_keys.add(key)
+                self.option_quote_observations.append(dict(item))
+                inserted += 1
+        return inserted
 
     def update_option_tracking(self, sid: int, tracking: dict):
         with self.lock:
@@ -1197,6 +1231,29 @@ class PostgresStore(MemoryStore):
                WHERE id=%s""",
             (bars_to_tp1, bars_to_tp2, sid),
         )
+
+    def add_option_quote_observations(self, observations: list[dict]) -> int:
+        """Persist deduplicated timestamped option quote observations."""
+        inserted = 0
+        for item in observations or []:
+            row = self._run(
+                """INSERT INTO option_quote_observations
+                   (signal_id,module,symbol,side,underlying_entry,moneyness,candidate_status,
+                    instrument_key,quote_timestamp,bid,ask,ltp,bid_qty,ask_qty,volume,open_interest,
+                    spread_pct,quote_age_sec,implied_volatility,delta,gamma,theta,vega)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                   ON CONFLICT (signal_id,instrument_key,quote_timestamp) DO NOTHING
+                   RETURNING signal_id""",
+                (item["signal_id"],item.get("module"),item.get("symbol"),item.get("side"),
+                 item.get("underlying_entry"),item.get("moneyness"),item.get("candidate_status"),
+                 item["instrument_key"],item["quote_timestamp"],item.get("bid"),item.get("ask"),
+                 item.get("ltp"),item.get("bid_qty"),item.get("ask_qty"),item.get("volume"),
+                 item.get("open_interest"),item.get("spread_pct"),item.get("quote_age_sec"),
+                 item.get("implied_volatility"),item.get("delta"),item.get("gamma"),
+                 item.get("theta"),item.get("vega")), "one",
+            )
+            inserted += 1 if row else 0
+        return inserted
 
     def update_option_tracking(self, sid: int, tracking: dict):
         self._run(
