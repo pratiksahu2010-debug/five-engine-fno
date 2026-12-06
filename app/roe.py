@@ -81,7 +81,7 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
     for quote in quote_rows or []:
         if instrument_key and quote.get("instrument_key") != instrument_key:
             continue
-        stamp = _timestamp(quote.get("quote_timestamp") or quote.get("quote_received_at"))
+        stamp = _timestamp(quote.get("quote_received_at") or quote.get("quote_timestamp"))
         if stamp is None or stamp < closed_at:
             continue
         delay = (stamp - closed_at).total_seconds()
@@ -179,7 +179,7 @@ def summarize_net_roe(rows):
         "unavailable_trades": len(rows) - len(calculated),
         "win_rate_pct": round(100 * len(wins) / len(returns), 2) if returns else None,
         "average_net_roe_pct": round(sum(returns) / len(returns), 4) if returns else None,
-        "median_net_roe_pct": round(sorted(returns)[len(returns) // 2], 4) if returns else None,
+        "median_net_roe_pct": (round((sorted(returns)[(len(returns) - 1) // 2] + sorted(returns)[len(returns) // 2]) / 2.0, 4) if returns else None),
         "total_capital_deployed_rupees": round(total_capital, 2) if capital_rows else None,
         "total_net_pnl_rupees": round(total_pnl, 2) if capital_rows else None,
         "capital_turnover_weighted_net_roe_pct": (
