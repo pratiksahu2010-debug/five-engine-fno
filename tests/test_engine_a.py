@@ -28,7 +28,7 @@ def make_case(side=1, age=0):
         vwap=100.0, rsi=60.0 if side > 0 else 40.0, rsi_prev=50.0,
         adx=40.0 if side > 0 else 32.0, adx_prev2=27.0, adx_max10=42.0,
         pdi=30.0 if side > 0 else 10.0, mdi=10.0 if side > 0 else 30.0,
-        atr=1.0, atr_pct=0.99, rvol=1.6, crosses20=1, cross_age=age,
+        atr=1.0, atr_pct=0.99, rvol=1.6 if side > 0 else 0.8, crosses20=1, cross_age=age,
         body_frac=0.6, close_pos=0.8 if side > 0 else 0.2, range_atr=3.0,
     )
     return df, f, SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05)
@@ -158,3 +158,22 @@ def test_a_rejects_short_below_global_adx_floor():
     signal, reason = evaluate(info, df, f, Ctx())
     assert signal is None
     assert reason == "adx_min"
+
+
+
+def test_a_short_rvol_quality_band_boundaries():
+    from app.signal_engines.ema_cross import _short_rvol_profile_ok
+
+    assert not _short_rvol_profile_ok(0.4999)
+    assert _short_rvol_profile_ok(0.5)
+    assert _short_rvol_profile_ok(1.1999)
+    assert not _short_rvol_profile_ok(1.2)
+    assert not _short_rvol_profile_ok(float("nan"))
+
+
+def test_a_rejects_short_outside_rvol_quality_band():
+    df, f, info = make_case(-1, 0)
+    f.rvol = 1.2
+    signal, reason = evaluate(info, df, f, Ctx())
+    assert signal is None
+    assert reason == "short_rvol_0_5_to_1_2"
