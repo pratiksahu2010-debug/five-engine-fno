@@ -565,6 +565,7 @@ class Engine:
                     "moneyness": label or ("OTM" if slot == "otm_research" else "PRIMARY"),
                     "candidate_status": old_slot.get("status", "OBSERVATION_ONLY"),
                     "instrument_key": key, "quote_timestamp": quote_timestamp,
+                    "exchange_trade_timestamp": metrics.get("exchange_trade_timestamp"),
                     "bid": metrics.get("bid"), "ask": metrics.get("ask"), "ltp": metrics.get("ltp"),
                     "bid_qty": metrics.get("bid_qty"), "ask_qty": metrics.get("ask_qty"),
                     "volume": metrics.get("volume"), "open_interest": metrics.get("oi"),
