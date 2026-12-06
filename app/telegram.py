@@ -63,6 +63,26 @@ def format_signal(sig: Signal) -> str:
         selection = option.get("selection_status")
         if selection:
             lines.append(_b(f"Strike selection: {selection}"))
+        moneyness = option.get("moneyness")
+        if moneyness:
+            lines.append(_b(f"Primary contract moneyness: {moneyness}"))
+        otm = option.get("otm_research")
+        if isinstance(otm, dict):
+            otm_quote = ""
+            if otm.get("bid") is not None and otm.get("ask") is not None:
+                otm_quote = f" · Bid/Ask {fmt_price(otm['bid'])}/{fmt_price(otm['ask'])}"
+            otm_spread = (
+                f" · Spread {otm['spread_pct']:.2f}%"
+                if otm.get("spread_pct") is not None else ""
+            )
+            otm_age = (
+                f" · Quote age {otm['quote_age_sec']:.0f}s"
+                if otm.get("quote_age_sec") is not None else " · Quote unavailable"
+            )
+            lines.append(_b(
+                f"OTM comparison only (not selected): {otm.get('tsym', 'n/a')}"
+                f"{otm_quote}{otm_spread}{otm_age}"
+            ))
         basis = option.get("atm_reference")
         if basis:
             lines.append(_b(f"ATM reference: {basis}"))
