@@ -339,8 +339,6 @@ MIGRATIONS = (
     (11, "option_quote_receipt_timestamps", """
         ALTER TABLE option_quote_observations ADD COLUMN IF NOT EXISTS exchange_trade_timestamp TIMESTAMPTZ;
         ALTER TABLE option_quote_observations ADD COLUMN IF NOT EXISTS quote_received_at TIMESTAMPTZ;
-        UPDATE option_quote_observations SET quote_received_at = COALESCE(quote_received_at, recorded_at) WHERE quote_received_at IS NULL;
-        ALTER TABLE option_quote_observations ALTER COLUMN quote_received_at SET NOT NULL;
         DO $
         DECLARE old_constraint TEXT;
         BEGIN
@@ -353,7 +351,9 @@ MIGRATIONS = (
                 EXECUTE format('ALTER TABLE option_quote_observations DROP CONSTRAINT %I', old_constraint);
             END IF;
         END $;
-        CREATE UNIQUE INDEX IF NOT EXISTS uq_option_quote_observation_received ON option_quote_observations (signal_id, instrument_key, quote_received_at);
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_option_quote_observation_received
+            ON option_quote_observations (signal_id, instrument_key, quote_received_at)
+            WHERE quote_received_at IS NOT NULL;
     """),
     (9, "actor_cqrs_event_store", """
         CREATE TABLE IF NOT EXISTS domain_events (
