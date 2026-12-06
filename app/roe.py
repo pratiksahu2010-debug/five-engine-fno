@@ -51,10 +51,48 @@ def selected_option_state(signal):
     for label in ("ATM", "ITM"):
         candidate = _mapping(candidates.get(label))
         if candidate.get("instrument_key") and candidate.get("status") == "SELECTED":
+            candidate["lot_size"] = candidate.get("lot_size") or tracking.get("lot_size")
             return candidate, label
     if tracking.get("instrument_key") and tracking.get("entry_price") is not None:
         return tracking, tracking.get("primary_moneyness", "PRIMARY")
     return {}, None
+
+
+def estimate_upstox_nse_option_costs(entry_premium, exit_bid, quantity):
+    """Estimate standard Upstox NSE option round-trip charges (rates as of 2026-12-06).
+
+    Entry ask and exit bid already include the quoted spread. Actual reconciled
+    contract-note costs override this estimate; no extra slippage is invented.
+    """
+    entry = _number(entry_premium)
+    exit_price = _number(exit_bid)
+    qty = _number(quantity)
+    if entry is None or exit_price is None or qty is None or entry <= 0 or exit_price <= 0 or qty <= 0:
+        raise ValueError("positive entry, exit and quantity are required")
+    buy_turnover = entry * qty
+    sell_turnover = exit_price * qty
+    turnover = buy_turnover + sell_turnover
+
+    brokerage = 40.0  # ₹20 per executed order, buy + sell
+    exchange = turnover * 0.0003553  # NSE options premium transaction charge: 0.03553%
+    stt = sell_turnover * 0.0015  # options STT from 1-Apr-2026: 0.15% on sell premium
+    stamp = buy_turnover * 0.00003  # stamp duty: 0.003% on buy premium
+    sebi = turnover * (10.0 / 10_000_000.0)  # ₹10 per crore
+    ipft = turnover * (0.01 / 10_000_000.0)  # ₹0.01 per crore on premium turnover
+    gst = 0.18 * (brokerage + exchange + ipft)
+    total = brokerage + exchange + stt + stamp + sebi + ipft + gst
+    return {
+        "brokerage_rupees": brokerage,
+        "exchange_charges_rupees": exchange,
+        "stt_rupees": stt,
+        "stamp_duty_rupees": stamp,
+        "sebi_charges_rupees": sebi,
+        "ipft_charges_rupees": ipft,
+        "gst_rupees": gst,
+        "other_fees_rupees": 0.0,
+        "slippage_rupees": 0.0,
+        "total_cost_rupees": total,
+    }
 
 
 def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
@@ -107,36 +145,51 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
     gross_roe_pct = gross_per_unit / entry * 100.0
 
     actual = _mapping(signal.get("actual_option_costs"))
-    quantity = _number(actual.get("quantity"))
+    actual_quantity = _number(actual.get("quantity"))
+    lot_size = _number(state.get("lot_size"))
+    quantity = actual_quantity if actual_quantity is not None and actual_quantity > 0 else lot_size
     total_actual_cost = _number(actual.get("total_cost_rupees"))
-    if total_actual_cost is None:
-        parts = [
-            _number(actual.get("brokerage_rupees")) or 0.0,
-            _number(actual.get("other_fees_rupees")) or 0.0,
-            _number(actual.get("slippage_rupees")) or 0.0,
-        ]
-        total_actual_cost = sum(parts) if actual else None
+    if total_actual_cost is None and actual:
+        total_actual_cost = sum(
+            _number(actual.get(key)) or 0.0
+            for key in ("brokerage_rupees", "other_fees_rupees", "slippage_rupees")
+        )
 
-    if quantity is not None and quantity > 0 and total_actual_cost is not None and total_actual_cost >= 0:
-        cost_per_unit = total_actual_cost / quantity
+    if quantity is None or quantity <= 0:
+        return {
+            "roe_status": "COST_DATA_MISSING",
+            "moneyness": moneyness,
+            "entry_premium": entry,
+            "exit_bid": exit_bid,
+            "gross_roe_pct": gross_roe_pct,
+            "reason": "selected contract lot size or actual quantity is unavailable",
+        }
+
+    if (actual_quantity is not None and actual_quantity > 0
+            and total_actual_cost is not None and total_actual_cost >= 0):
+        cost_per_unit = total_actual_cost / actual_quantity
         cost_basis = "ACTUAL_RECONCILED"
+        quantity_basis = "ACTUAL_QUANTITY"
+        cost_breakdown = {
+            "brokerage_rupees": _number(actual.get("brokerage_rupees")),
+            "other_fees_rupees": _number(actual.get("other_fees_rupees")),
+            "slippage_rupees": _number(actual.get("slippage_rupees")),
+            "total_cost_rupees": total_actual_cost,
+        }
+        quantity = actual_quantity
     else:
-        estimated_pct = _number(state.get("estimated_total_cost_pct"))
-        if estimated_pct is None or estimated_pct < 0:
-            return {
-                "roe_status": "COST_DATA_MISSING",
-                "moneyness": moneyness,
-                "entry_premium": entry,
-                "exit_bid": exit_bid,
-                "gross_roe_pct": gross_roe_pct,
-            }
-        cost_per_unit = entry * estimated_pct / 100.0
-        cost_basis = "ESTIMATED"
+        cost_breakdown = estimate_upstox_nse_option_costs(entry, exit_bid, quantity)
+        cost_per_unit = cost_breakdown["total_cost_rupees"] / quantity
+        cost_basis = "UPSTOX_NSE_ESTIMATE"
+        quantity_basis = (
+            "ACTUAL_QUANTITY" if actual_quantity is not None and actual_quantity > 0
+            else "ONE_LOT_ASSUMED"
+        )
 
     net_per_unit = gross_per_unit - cost_per_unit
     net_roe_pct = net_per_unit / entry * 100.0
-    capital = entry * quantity if quantity is not None and quantity > 0 else None
-    net_pnl = net_per_unit * quantity if quantity is not None and quantity > 0 else None
+    capital = entry * quantity
+    net_pnl = net_per_unit * quantity
     return {
         "roe_status": "CALCULATED",
         "moneyness": moneyness,
@@ -150,11 +203,22 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
         "gross_roe_pct": round(gross_roe_pct, 4),
         "cost_per_unit": round(cost_per_unit, 4),
         "cost_basis": cost_basis,
+        "quantity_basis": quantity_basis,
         "net_pnl_per_unit": round(net_per_unit, 4),
         "net_roe_pct": round(net_roe_pct, 4),
-        "quantity": int(quantity) if quantity is not None and quantity > 0 else None,
-        "capital_deployed_rupees": round(capital, 2) if capital is not None else None,
-        "net_pnl_rupees": round(net_pnl, 2) if net_pnl is not None else None,
+        "quantity": int(quantity),
+        "capital_deployed_rupees": round(capital, 2),
+        "net_pnl_rupees": round(net_pnl, 2),
+        "brokerage_rupees": round(_number(cost_breakdown.get("brokerage_rupees")) or 0.0, 4),
+        "exchange_charges_rupees": round(_number(cost_breakdown.get("exchange_charges_rupees")) or 0.0, 4),
+        "stt_rupees": round(_number(cost_breakdown.get("stt_rupees")) or 0.0, 4),
+        "stamp_duty_rupees": round(_number(cost_breakdown.get("stamp_duty_rupees")) or 0.0, 4),
+        "sebi_charges_rupees": round(_number(cost_breakdown.get("sebi_charges_rupees")) or 0.0, 4),
+        "ipft_charges_rupees": round(_number(cost_breakdown.get("ipft_charges_rupees")) or 0.0, 6),
+        "gst_rupees": round(_number(cost_breakdown.get("gst_rupees")) or 0.0, 4),
+        "other_fees_rupees": round(_number(cost_breakdown.get("other_fees_rupees")) or 0.0, 4),
+        "slippage_rupees": round(_number(cost_breakdown.get("slippage_rupees")) or 0.0, 4),
+        "total_cost_rupees": round(_number(cost_breakdown.get("total_cost_rupees")) or 0.0, 4),
         "exit_book_age_sec": round(_number(quote.get("book_quote_age_sec")), 3),
     }
 
