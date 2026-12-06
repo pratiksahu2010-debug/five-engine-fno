@@ -20,7 +20,7 @@ def signal(closed_at="2026-12-01T10:00:00+05:30", costs=None):
                     "instrument_key": "ITM_KEY",
                     "entry_price": 200.0,
                     "entry_source": "ASK",
-                    "entry_ask_qty": 10,
+                    "entry_ask_qty": 50,
                     "estimated_total_cost_pct": 0.5,
                     "lot_size": 50,
                 },
@@ -41,7 +41,7 @@ def quote(key, stamp, bid, age=1):
         "quote_timestamp": stamp,
         "quote_received_at": stamp,
         "bid": bid,
-        "bid_qty": 10,
+        "bid_qty": 50,
         "ask": bid + 0.2,
         "quote_age_sec": age,
         "book_quote_age_sec": age,
@@ -136,3 +136,19 @@ def test_net_roe_rejects_entry_without_positive_ask_quantity():
     zero = signal()
     zero["option_tracking"]["contract_research"]["ITM"]["entry_ask_qty"] = 0
     assert calculate_net_option_roe(zero, [])["roe_status"] == "NO_FRESH_ENTRY_QUOTE"
+
+
+def test_net_roe_rejects_entry_ask_depth_smaller_than_full_lot():
+    row = signal()
+    row["option_tracking"]["contract_research"]["ITM"]["entry_ask_qty"] = 49
+    result = calculate_net_option_roe(
+        row, [quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)]
+    )
+    assert result["roe_status"] == "NO_FRESH_ENTRY_QUOTE"
+
+
+def test_net_roe_rejects_exit_bid_depth_smaller_than_full_lot():
+    shallow = quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)
+    shallow["bid_qty"] = 49
+    result = calculate_net_option_roe(signal(), [shallow])
+    assert result["roe_status"] == "NO_FRESH_EXIT_BID"
