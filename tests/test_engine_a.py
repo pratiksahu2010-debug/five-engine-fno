@@ -149,3 +149,12 @@ def test_a_rejects_short_at_upper_adx_band_boundary():
     signal, reason = evaluate(info, df, f, Ctx())
     assert signal is None
     assert reason == "short_adx_band_30_35"
+
+
+
+def test_a_rejects_short_below_global_adx_floor():
+    df, f, info = make_case(-1, 0)
+    f.adx = 19.99
+    signal, reason = evaluate(info, df, f, Ctx())
+    assert signal is None
+    assert reason == "adx_min"
