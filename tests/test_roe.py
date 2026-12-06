@@ -168,3 +168,19 @@ def test_net_roe_requires_an_explicit_order_book_receipt_timestamp():
     row.pop("book_received_at")
     result = calculate_net_option_roe(signal(), [row])
     assert result["roe_status"] == "NO_FRESH_EXIT_BID"
+
+
+def test_net_roe_rejects_crossed_entry_book():
+    row = signal()
+    row["option_tracking"]["contract_research"]["ITM"]["entry_bid"] = 201.0
+    result = calculate_net_option_roe(
+        row, [quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)]
+    )
+    assert result["roe_status"] == "NO_FRESH_ENTRY_QUOTE"
+
+
+def test_net_roe_rejects_crossed_exit_book():
+    row = quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)
+    row["ask"] = 219.9
+    result = calculate_net_option_roe(signal(), [row])
+    assert result["roe_status"] == "NO_FRESH_EXIT_BID"
