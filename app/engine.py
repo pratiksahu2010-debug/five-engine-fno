@@ -717,6 +717,14 @@ class Engine:
                 open_by_symbol = {}
                 for open_row in open_rows:
                     open_by_symbol.setdefault(open_row.get("symbol", ""), []).append(open_row)
+                # If the open-signal read fails, the scanner cannot prove that
+                # a symbol has no active Engine A trade. Fail closed rather than
+                # creating a potentially overlapping alert.
+                if module_id == "A" and not open_rows_loaded:
+                    diag["scope"] = "open_signals_unavailable"
+                    diag["rejects"]["open_signals_read_failed"] += max(1, len(prepared))
+                    output[module_id] = diag
+                    continue
                 evaluate_started = _time.monotonic()
                 module_open_rows = []
                 for symbol, (frame, features) in prepared.items():
