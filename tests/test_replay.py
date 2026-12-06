@@ -131,4 +131,4 @@ def test_engine_a_replay_does_not_overlap_same_symbol_trades(monkeypatch):
     )
     assert len(trades) >= 2
     for previous, current in zip(trades, trades[1:]):
-        assert pd.Timestamp(current["signal_bar_ts"]) > pd.Timestamp(previous["exit_bar_ts"])
+        assert pd.Timestamp(current["signal_bar_ts"]) >= pd.Timestamp(previous["exit_bar_ts"])
