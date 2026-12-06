@@ -37,7 +37,7 @@ ROE_COLUMNS = [
     "exit_bid", "exit_quote_timestamp", "exit_quote_delay_sec",
     "gross_pnl_per_unit", "gross_roe_pct", "cost_per_unit", "cost_basis",
     "net_pnl_per_unit", "net_roe_pct", "quantity", "capital_deployed_rupees",
-    "net_pnl_rupees", "exit_quote_age_sec",
+    "net_pnl_rupees", "exit_book_age_sec",
 ]
 
 
