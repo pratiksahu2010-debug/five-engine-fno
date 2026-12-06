@@ -61,3 +61,16 @@ def test_identical_repeated_book_does_not_fake_a_new_update():
     second = stream.quote("NSE_FO|TEST")
 
     assert second["received_at_ms"] == first["received_at_ms"]
+
+
+def test_newer_trade_timestamp_is_retained_when_book_prices_are_unchanged():
+    stream = UpstoxMarketStream(Client())
+    trade_ts_ms = int(datetime.now(timezone.utc).timestamp() * 1000) - 1000
+    stream._consume(_packet(trade_ts_ms, 99.9, 100.1))
+    first = stream.quote("NSE_FO|TEST")
+    time.sleep(0.01)
+    stream._consume(_packet(trade_ts_ms + 1000, 99.9, 100.1))
+    second = stream.quote("NSE_FO|TEST")
+
+    assert second["exchange_ts_ms"] == trade_ts_ms + 1000
+    assert second["received_at_ms"] > first["received_at_ms"]
