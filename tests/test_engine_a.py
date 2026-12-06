@@ -86,3 +86,57 @@ def test_a_fails_closed_when_directional_indicators_are_missing():
     f.mdi = float("nan")
     signal, reason = evaluate(info, df, f, Ctx())
     assert signal is None and reason == "invalid_confirmation_data"
+
+
+
+def test_a_accepts_short_at_base_adx_floor():
+    df, f, info = make_case(-1, 0)
+    f.adx = 20.0
+    signal, reason = evaluate(info, df, f, Ctx())
+    assert reason is None
+    assert signal is not None and signal.side == "SHORT"
+
+
+def test_a_rejects_short_below_base_adx_floor():
+    df, f, info = make_case(-1, 0)
+    f.adx = 19.99
+    signal, reason = evaluate(info, df, f, Ctx())
+    assert signal is None
+    assert reason == "adx_min"
+
+
+def test_a_short_rsi_band_is_inclusive_and_directional():
+    for value in (32.0, 48.0):
+        df, f, info = make_case(-1, 0)
+        f.rsi = value
+        signal, reason = evaluate(info, df, f, Ctx())
+        assert reason is None and signal is not None
+    for value in (31.99, 48.01):
+        df, f, info = make_case(-1, 0)
+        f.rsi = value
+        signal, reason = evaluate(info, df, f, Ctx())
+        assert signal is None and reason == "rsi_direction"
+
+
+def test_a_short_requires_minus_di_to_lead():
+    df, f, info = make_case(-1, 0)
+    f.mdi = f.pdi
+    signal, reason = evaluate(info, df, f, Ctx())
+    assert signal is None
+    assert reason == "di_direction"
+
+
+def test_a_rejects_cross_from_previous_session():
+    df, f, info = make_case(-1, 1)
+    idx = list(pd.date_range(
+        "2026-11-02 14:50", periods=8, freq="5min", tz="Asia/Kolkata"
+    ))
+    idx[-1] = pd.Timestamp("2026-11-03 09:15", tz="Asia/Kolkata")
+    df.index = pd.DatetimeIndex(idx)
+    # The bearish cross is on the previous session's final bar; the current
+    # session bar must not inherit that cross as a fresh setup.
+    f.bar_ts = df.index[-1]
+    f.bar_end = f.bar_ts + pd.Timedelta(minutes=5)
+    signal, reason = evaluate(info, df, f, Ctx())
+    assert signal is None
+    assert reason == "fresh_cross_missing"
