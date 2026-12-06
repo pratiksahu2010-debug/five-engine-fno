@@ -29,3 +29,13 @@ def test_stream_quote_uses_receipt_time_for_freshness_and_keeps_trade_time():
     assert metrics["quote_age_sec"] == 0
     assert metrics["quote_timestamp"] == received_ms
     assert metrics["exchange_trade_timestamp"] == trade_ms
+
+
+def test_quote_tape_keeps_multiple_book_updates_for_one_last_trade():
+    store = MemoryStore()
+    base = {"signal_id": 21, "instrument_key": "NSE_FO|TEST|CE",
+            "moneyness": "ATM", "exchange_trade_timestamp": "2026-12-06T04:00:00+00:00"}
+    first = {**base, "quote_timestamp": "2026-12-06T04:00:00.100+00:00"}
+    second = {**base, "quote_timestamp": "2026-12-06T04:00:00.250+00:00"}
+    assert store.add_option_quote_observations([first, second]) == 2
+    assert len(store.option_quote_observations) == 2
