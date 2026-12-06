@@ -267,29 +267,49 @@ def replay_symbol(info: SymbolInfo, raw_frame: pd.DataFrame,
     return sorted(trades, key=lambda item: (item["signal_bar_ts"], item["engine"], item["symbol"]))
 
 
+def _summarize_rows(rows: list[dict]) -> dict:
+    """Summarize one homogeneous engine/side group in underlying-price R."""
+    results = [float(row["gross_r"]) for row in rows]
+    wins = [value for value in results if value > 0]
+    losses = [value for value in results if value < 0]
+    equity = peak = max_drawdown = 0.0
+    for value in results:
+        equity += value
+        peak = max(peak, equity)
+        max_drawdown = max(max_drawdown, peak - equity)
+    gross_profit = sum(wins)
+    gross_loss = abs(sum(losses))
+    return {
+        "trades": len(rows), "wins": len(wins), "losses": len(losses),
+        "win_rate_pct": round(100.0 * len(wins) / len(rows), 2) if rows else 0.0,
+        "expectancy_r": round(sum(results) / len(results), 4) if rows else 0.0,
+        "profit_factor": round(gross_profit / gross_loss, 4) if gross_loss else (None if gross_profit == 0 else "inf"),
+        "max_drawdown_r": round(max_drawdown, 4),
+        "net_r": round(sum(results), 4),
+    }
+
+
 def summarize_replay(trades: list[dict]) -> dict:
+    """Report engine totals plus separate LONG/CALL and SHORT/PUT-side proxies.
+
+    These are underlying-price R statistics, not option-premium returns.
+    """
     grouped = defaultdict(list)
+    by_side = defaultdict(list)
     for trade in trades:
         grouped[trade["engine"]].append(trade)
+        by_side[(trade["engine"], trade["side"])].append(trade)
     report = {}
     for engine_id, rows in grouped.items():
         rows.sort(key=lambda item: (item["signal_bar_ts"], item["symbol"]))
-        results = [float(row["gross_r"]) for row in rows]
-        wins = [value for value in results if value > 0]
-        losses = [value for value in results if value < 0]
-        equity = peak = max_drawdown = 0.0
-        for value in results:
-            equity += value
-            peak = max(peak, equity)
-            max_drawdown = max(max_drawdown, peak - equity)
-        gross_profit = sum(wins)
-        gross_loss = abs(sum(losses))
-        report[engine_id] = {
-            "trades": len(rows), "wins": len(wins), "losses": len(losses),
-            "win_rate_pct": round(100.0 * len(wins) / len(rows), 2) if rows else 0.0,
-            "expectancy_r": round(sum(results) / len(results), 4) if rows else 0.0,
-            "profit_factor": round(gross_profit / gross_loss, 4) if gross_loss else (None if gross_profit == 0 else "inf"),
-            "max_drawdown_r": round(max_drawdown, 4),
-            "net_r": round(sum(results), 4),
-        }
+        engine_report = _summarize_rows(rows)
+        engine_report["by_side"] = {}
+        for side in ("LONG", "SHORT"):
+            side_rows = sorted(
+                by_side.get((engine_id, side), []),
+                key=lambda item: (item["signal_bar_ts"], item["symbol"]),
+            )
+            if side_rows:
+                engine_report["by_side"][side] = _summarize_rows(side_rows)
+        report[engine_id] = engine_report
     return report
