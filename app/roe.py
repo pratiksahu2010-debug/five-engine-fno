@@ -106,14 +106,25 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
     if not state:
         return {"roe_status": "NO_SELECTED_CONTRACT", "moneyness": moneyness}
 
+    actual = _mapping(signal.get("actual_option_costs"))
+    actual_quantity = _number(actual.get("quantity"))
+    lot_size = _number(state.get("lot_size"))
+    quantity = actual_quantity if actual_quantity is not None and actual_quantity > 0 else lot_size
+    if quantity is None or quantity <= 0:
+        return {
+            "roe_status": "COST_DATA_MISSING",
+            "moneyness": moneyness,
+            "reason": "selected contract lot size or actual quantity is unavailable",
+        }
+
     entry = _number(state.get("entry_price"))
     entry_ask_qty = _number(state.get("entry_ask_qty"))
     if (entry is None or entry <= 0 or state.get("entry_source") != "ASK"
-            or entry_ask_qty is None or entry_ask_qty <= 0):
+            or entry_ask_qty is None or entry_ask_qty < quantity):
         return {
             "roe_status": "NO_FRESH_ENTRY_QUOTE",
             "moneyness": moneyness,
-            "reason": "fresh positive-quantity ask is required for entry",
+            "reason": "fresh ask depth must cover the full calculated quantity",
         }
 
     closed_at = _timestamp(signal.get("closed_at"))
@@ -137,7 +148,7 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
         bid = _number(quote.get("bid"))
         bid_qty = _number(quote.get("bid_qty"))
         if (book_age is None or book_age < 0 or book_age > 20
-                or bid is None or bid <= 0 or bid_qty is None or bid_qty <= 0):
+                or bid is None or bid <= 0 or bid_qty is None or bid_qty < quantity):
             continue
         candidates.append((delay, stamp, bid, quote))
     if not candidates:
@@ -152,26 +163,12 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
     gross_per_unit = exit_bid - entry
     gross_roe_pct = gross_per_unit / entry * 100.0
 
-    actual = _mapping(signal.get("actual_option_costs"))
-    actual_quantity = _number(actual.get("quantity"))
-    lot_size = _number(state.get("lot_size"))
-    quantity = actual_quantity if actual_quantity is not None and actual_quantity > 0 else lot_size
     total_actual_cost = _number(actual.get("total_cost_rupees"))
     if total_actual_cost is None and actual:
         total_actual_cost = sum(
             _number(actual.get(key)) or 0.0
             for key in ("brokerage_rupees", "other_fees_rupees", "slippage_rupees")
         )
-
-    if quantity is None or quantity <= 0:
-        return {
-            "roe_status": "COST_DATA_MISSING",
-            "moneyness": moneyness,
-            "entry_premium": entry,
-            "exit_bid": exit_bid,
-            "gross_roe_pct": gross_roe_pct,
-            "reason": "selected contract lot size or actual quantity is unavailable",
-        }
 
     if (actual_quantity is not None and actual_quantity > 0
             and total_actual_cost is not None and total_actual_cost >= 0):
