@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pandas as pd
 
 import app.replay as replay
+from app.signal_engines import ema_cross
 from app.common import SymbolInfo
 
 
@@ -77,3 +78,69 @@ def test_replay_summary_reports_expectancy_and_drawdown():
     assert report["A"]["by_side"]["SHORT"]["net_r"] == -1.0
     assert report["A"]["by_side"]["SHORT"]["expectancy_r"] == -1.0
     assert report["HYBRID"]["net_r"] == 0.5
+
+
+
+class RepeatedSignalStrategy:
+    def __init__(self):
+        self.calls = 0
+
+    def evaluate(self, info, frame, features, ctx):
+        self.calls += 1
+        return SimpleNamespace(
+            side="LONG", atr=1.0, entry=100.0, sl=99.0,
+            tp1=101.5, tp2=102.0,
+        ), None
+
+
+def test_replay_uses_live_signal_levels_not_next_open(monkeypatch):
+    strategy = OneShotStrategy()
+    # These are the same close-based levels produced by Engine A.
+    def evaluate(info, frame, features, ctx):
+        if strategy.calls:
+            return None, "no_signal"
+        strategy.calls += 1
+        return SimpleNamespace(
+            side="LONG", atr=1.0, entry=100.0, sl=99.0,
+            tp1=101.5, tp2=102.0,
+        ), None
+
+    strategy.evaluate = evaluate
+    patch_replay(monkeypatch, strategy)
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05)
+    trades = replay.replay_symbol(info, fixture_frame(), engine_ids=["A"])
+    assert len(trades) == 1
+    # Next candle opens at 100.50, but live signal/tracker levels use 100.00.
+    assert trades[0]["entry"] == 100.0
+    assert trades[0]["stop"] == 99.0
+    assert trades[0]["exit_reason"] == "SL"
+    assert trades[0]["gross_r"] == -1.0
+
+
+def test_engine_a_replay_does_not_overlap_same_symbol_trades(monkeypatch):
+    strategy = RepeatedSignalStrategy()
+    patch_replay(monkeypatch, strategy)
+    index = pd.date_range("2026-12-01 09:15", periods=60, freq="5min", tz="Asia/Kolkata")
+    frame = pd.DataFrame({
+        "open":[100.0]*60, "high":[100.5]*60,
+        "low":[99.5]*60, "close":[100.0]*60, "volume":[1000.0]*60,
+    }, index=index)
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05)
+    trades = replay.replay_symbol(
+        info, frame, engine_ids=["A"],
+        config=replay.ReplayConfig(max_bars=2),
+    )
+    assert len(trades) >= 2
+    for previous, current in zip(trades, trades[1:]):
+        assert pd.Timestamp(current["signal_bar_ts"]) >= pd.Timestamp(previous["exit_bar_ts"])
+
+
+
+def test_engine_a_directional_adx_quality_bands():
+    assert not ema_cross._directional_adx_profile_ok(1, 39.99)
+    assert ema_cross._directional_adx_profile_ok(1, 40.0)
+    assert ema_cross._directional_adx_profile_ok(1, 55.0)
+    assert not ema_cross._directional_adx_profile_ok(-1, 29.99)
+    assert ema_cross._directional_adx_profile_ok(-1, 30.0)
+    assert ema_cross._directional_adx_profile_ok(-1, 34.99)
+    assert not ema_cross._directional_adx_profile_ok(-1, 35.0)
