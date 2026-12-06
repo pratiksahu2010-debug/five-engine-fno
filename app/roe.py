@@ -192,13 +192,17 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
             key: _number(actual.get(key)) for key in component_keys
         }
         cost_breakdown["total_cost_rupees"] = total_actual_cost
-        cost_breakdown_complete = all(value is not None for value in cost_breakdown.values())
+        cost_breakdown_completeness = (
+            "AGGREGATED_OTHER_FEES"
+            if all(value is not None for value in cost_breakdown.values())
+            else "TOTAL_ONLY"
+        )
         quantity = actual_quantity
     else:
         cost_breakdown = estimate_upstox_nse_option_costs(entry, exit_bid, quantity)
         cost_per_unit = cost_breakdown["total_cost_rupees"] / quantity
         cost_basis = "UPSTOX_NSE_ESTIMATE"
-        cost_breakdown_complete = True
+        cost_breakdown_completeness = "ITEMIZED_ESTIMATE"
         quantity_basis = (
             "ACTUAL_QUANTITY" if actual_quantity is not None and actual_quantity > 0
             else "ONE_LOT_ASSUMED"
@@ -229,7 +233,7 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
         "cost_basis": cost_basis,
         "fee_schedule_status": cost_breakdown.get("fee_schedule_status", "BROKER_RECONCILED"),
         "fee_schedule_note": cost_breakdown.get("fee_schedule_note"),
-        "cost_breakdown_completeness": "FULL" if cost_breakdown_complete else "TOTAL_ONLY",
+        "cost_breakdown_completeness": cost_breakdown_completeness,
         "quantity_basis": quantity_basis,
         "net_pnl_per_unit": round(net_per_unit, 4),
         "net_roe_pct": round(net_roe_pct, 4),
