@@ -117,20 +117,23 @@ class OptionQuoteSampler:
                 raw = self.market_stream.quote(instrument_key)
                 if not isinstance(raw, dict):
                     continue
-                stamp_ms = int(raw.get("exchange_ts_ms") or 0)
+                trade_stamp_ms = int(raw.get("exchange_ts_ms") or 0)
+                received_stamp_ms = int(raw.get("received_at_ms") or 0)
                 ltp = float(raw.get("ltp") or 0)
-                if stamp_ms <= 0 or ltp <= 0:
+                if trade_stamp_ms <= 0 or received_stamp_ms <= 0 or ltp <= 0:
                     continue
-                age = now.timestamp() - stamp_ms / 1000.0
-                # A future exchange timestamp indicates clock skew or malformed
-                # provider data; never treat it as a fresh quote.
+                age = now.timestamp() - received_stamp_ms / 1000.0
+                # Receipt time measures freshness of the actual feed update.
+                # Reject future receipt times and implausibly future trade times.
                 if age < 0 or age > self.max_quote_age_sec:
+                    continue
+                if trade_stamp_ms > received_stamp_ms + 5000:
                     continue
                 sample_key = (signal["signal_id"], instrument_key)
                 with self._lock:
-                    if stamp_ms <= self._last_sample.get(sample_key, 0):
+                    if received_stamp_ms <= self._last_sample.get(sample_key, 0):
                         continue
-                    self._last_sample[sample_key] = stamp_ms
+                    self._last_sample[sample_key] = received_stamp_ms
                 bid = raw.get("bid")
                 ask = raw.get("ask")
                 try:
@@ -153,7 +156,10 @@ class OptionQuoteSampler:
                     "candidate_status": candidate_status,
                     "instrument_key": instrument_key,
                     "quote_timestamp": datetime.fromtimestamp(
-                        stamp_ms / 1000.0, tz=timezone.utc
+                        received_stamp_ms / 1000.0, tz=timezone.utc
+                    ).isoformat(),
+                    "exchange_trade_timestamp": datetime.fromtimestamp(
+                        trade_stamp_ms / 1000.0, tz=timezone.utc
                     ).isoformat(),
                     "bid": bid,
                     "ask": ask,
