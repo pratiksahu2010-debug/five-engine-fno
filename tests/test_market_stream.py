@@ -74,3 +74,41 @@ def test_newer_trade_timestamp_is_retained_when_book_prices_are_unchanged():
 
     assert second["exchange_ts_ms"] == trade_ts_ms + 1000
     assert second["received_at_ms"] > first["received_at_ms"]
+
+
+
+def _ltpc_only_packet(trade_ts_ms, ltp=101.0):
+    response = pb.FeedResponse()
+    feed = response.feeds["NSE_FO|TEST"]
+    feed.ltpc.ltp = ltp
+    feed.ltpc.ltt = trade_ts_ms
+    return response.SerializeToString()
+
+
+def test_ltpc_only_update_preserves_depth_without_refreshing_book_timestamp():
+    stream = UpstoxMarketStream(Client())
+    trade_ts_ms = int(datetime.now(timezone.utc).timestamp() * 1000) - 1000
+    stream._consume(_packet(trade_ts_ms, 99.9, 100.1))
+    first = stream.quote("NSE_FO|TEST")
+    time.sleep(0.01)
+
+    stream._consume(_ltpc_only_packet(trade_ts_ms + 1000, ltp=100.2))
+    second = stream.quote("NSE_FO|TEST")
+
+    assert second["ltp"] == 100.2
+    assert second["bid"] == first["bid"] == 99.9
+    assert second["ask"] == first["ask"] == 100.1
+    assert second["book_received_at_ms"] == first["book_received_at_ms"]
+    assert second["received_at_ms"] > first["received_at_ms"]
+
+
+def test_ltpc_only_first_packet_has_no_fabricated_order_book():
+    stream = UpstoxMarketStream(Client())
+    trade_ts_ms = int(datetime.now(timezone.utc).timestamp() * 1000) - 1000
+    stream._consume(_ltpc_only_packet(trade_ts_ms))
+
+    quote = stream.quote("NSE_FO|TEST")
+    assert quote["ltp"] == 101.0
+    assert quote["bid"] is None
+    assert quote["ask"] is None
+    assert quote["book_received_at_ms"] is None
