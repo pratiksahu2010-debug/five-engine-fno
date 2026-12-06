@@ -48,3 +48,26 @@ def test_premium_tracking_ignores_stale_or_out_of_order_quotes():
         state, quote(timestamp="2026-12-01T03:59:59+00:00", bid=12.0), 20
     )
     assert out_of_order == state
+
+
+
+def test_otm_research_tracking_is_independent_from_selected_contract():
+    primary = initial_option_tracking("NSE_FO|ATM", quote(), 20)
+    otm = initial_option_tracking(
+        "NSE_FO|OTM",
+        quote(timestamp="2026-12-01T04:00:00+00:00", bid=4.0, ask=4.2, ltp=4.1),
+        20,
+    )
+    state = {**primary, "otm_research": {**otm, "status": "OBSERVATION_ONLY"}}
+    next_quote = quote(timestamp="2026-12-01T04:00:05+00:00", bid=11.0, ask=11.2, ltp=11.1)
+    updated_primary = update_option_tracking(state, next_quote, 20)
+    updated_otm = update_option_tracking(
+        updated_primary["otm_research"],
+        quote(timestamp="2026-12-01T04:00:05+00:00", bid=4.5, ask=4.7, ltp=4.6),
+        20,
+    )
+    assert updated_primary["instrument_key"] == "NSE_FO|ATM"
+    assert updated_primary["otm_research"]["instrument_key"] == "NSE_FO|OTM"
+    assert updated_primary["otm_research"]["mfe_points"] == 0.0
+    assert round(updated_otm["mfe_points"], 6) == 0.3
+    assert updated_otm["status"] == "OBSERVATION_ONLY"

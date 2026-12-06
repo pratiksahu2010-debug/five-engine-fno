@@ -143,6 +143,46 @@ def resolve_nse(rows: Iterable[dict], today: datetime, stock_candidates: list,
 
 
 
+
+def option_moneyness_candidates(uni: Universe, underlying: str, spot: float,
+                                side: str, today: datetime) -> dict:
+    """Return same-expiry ATM, one-ITM and one-OTM contracts for research.
+
+    For CALLs, ITM strikes are below spot and OTM strikes are above spot.
+    For PUTs, ITM strikes are above spot and OTM strikes are below spot.
+    OTM is returned separately so callers can observe it without selecting it.
+    """
+    if side not in ("LONG", "SHORT") or not isinstance(spot, (int, float)) or spot <= 0:
+        return {"ATM": None, "ITM": None, "OTM": None}
+    records = uni.options.get(underlying) or []
+    wanted = "CE" if side == "LONG" else "PE"
+    records = [
+        rec for rec in records
+        if rec.otype == wanted
+        and (rec.expiry.date() - today.date()).days >= OPTION_MIN_DAYS
+        and rec.strike > 0 and rec.key
+    ]
+    if not records:
+        return {"ATM": None, "ITM": None, "OTM": None}
+
+    expiry = min(rec.expiry for rec in records)
+    same_expiry = [rec for rec in records if rec.expiry == expiry]
+    atm = min(same_expiry, key=lambda rec: (abs(rec.strike - spot), rec.strike))
+
+    if side == "LONG":
+        itm_rows = [rec for rec in same_expiry if rec.strike < spot]
+        otm_rows = [rec for rec in same_expiry if rec.strike > spot]
+        itm = max(itm_rows, key=lambda rec: rec.strike) if itm_rows else None
+        otm = min(otm_rows, key=lambda rec: rec.strike) if otm_rows else None
+    else:
+        itm_rows = [rec for rec in same_expiry if rec.strike > spot]
+        otm_rows = [rec for rec in same_expiry if rec.strike < spot]
+        itm = min(itm_rows, key=lambda rec: rec.strike) if itm_rows else None
+        otm = max(otm_rows, key=lambda rec: rec.strike) if otm_rows else None
+
+    return {"ATM": atm, "ITM": itm, "OTM": otm}
+
+
 def nearby_options(uni: Universe, underlying: str, spot: float, side: str,
                    today: datetime, candidate_count: int = 5) -> list[OptionRec]:
     """Return nearest-expiry contracts around ATM, nearest strike first."""

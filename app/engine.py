@@ -31,7 +31,7 @@ from .scanner_lease import ScannerLease
 from .signal_engines import ema_cross, hybrid
 from .telegram import format_signal, send
 from .tracker import measure_excursions, measure_target_times, simulate
-from .universe import Universe, build_universe, nearby_options
+from .universe import Universe, build_universe, option_moneyness_candidates
 
 log = logging.getLogger("engine")
 OHLCV = ["open", "high", "low", "close", "volume"]
@@ -233,30 +233,44 @@ class Engine:
         return result
 
     def _option_for(self, sig: Signal, now: datetime):
+        """Select only ATM/one-ITM contracts; observe one OTM contract separately."""
         if not self.uni or not sig.info:
             return None
         underlying = sig.info.underlying or sig.info.symbol
-        candidates = nearby_options(
-            self.uni, underlying, sig.entry, sig.side, now, candidate_count=5,
+        candidates_by_type = option_moneyness_candidates(
+            self.uni, underlying, sig.entry, sig.side, now,
         )
-        if not candidates:
+        primary = [
+            (label, candidates_by_type.get(label))
+            for label in ("ATM", "ITM")
+            if candidates_by_type.get(label) is not None
+        ]
+        otm = candidates_by_type.get("OTM")
+        if not primary:
             return None
-        atm = candidates[0]
+
+        quote_candidates = [rec for _label, rec in primary]
+        if otm is not None:
+            quote_candidates.append(otm)
         quotes = {}
         if config.OPTION_MARKET_SNAPSHOT or config.OPTION_LIQUIDITY_CHECKS or OPTION_PREMIUM_TRACKING:
             try:
-                quotes = self.client.full_quotes([item.key for item in candidates]) or {}
+                quotes = self.client.full_quotes([item.key for item in quote_candidates]) or {}
             except Exception as exc:
                 log.warning("option quote batch failed for %s: %s", sig.symbol, type(exc).__name__)
-        valid = []
-        metrics_by_key = {}
-        for candidate in candidates:
+
+        def metrics_for(candidate):
             raw = quotes.get(candidate.key)
             if raw is None:
                 raw = next((value for value in quotes.values()
                             if isinstance(value, dict)
                             and value.get("instrument_token") == candidate.key), None)
-            metrics = snapshot_metrics(raw) if isinstance(raw, dict) else {}
+            return snapshot_metrics(raw) if isinstance(raw, dict) else {}
+
+        valid = []
+        metrics_by_key = {}
+        for label, candidate in primary:
+            metrics = metrics_for(candidate)
             metrics_by_key[candidate.key] = metrics
             ok, _reason = validate_option_liquidity(
                 metrics, config.OPTION_MIN_VOLUME, config.OPTION_MIN_OI,
@@ -268,22 +282,44 @@ class Engine:
                     -int(metrics.get("volume") or 0),
                     -int(metrics.get("oi") or 0),
                     abs(float(candidate.strike) - float(sig.entry)),
-                    candidate,
+                    0 if label == "ATM" else 1,
+                    label, candidate,
                 ))
+
         if valid:
-            selected = min(valid, key=lambda item: item[:4])[4]
+            selected_row = min(valid, key=lambda item: item[:5])
+            selected_label, selected = selected_row[5], selected_row[6]
             status = "LIQUIDITY_VERIFIED"
         else:
             if config.OPTION_LIQUIDITY_CHECKS:
                 return None
-            selected = atm
-            status = "ATM_FALLBACK_UNVERIFIED"
+            selected_label, selected = primary[0]
+            status = "ATM_FALLBACK_UNVERIFIED" if selected_label == "ATM" else "ITM_FALLBACK_UNVERIFIED"
+
         metrics = metrics_by_key.get(selected.key, {})
+        otm_research = None
+        if otm is not None:
+            otm_metrics = metrics_by_key.get(otm.key)
+            if otm_metrics is None:
+                otm_metrics = metrics_for(otm)
+            # This contract is observed for comparison only. It is never selected
+            # as the primary alert contract or used to determine signal levels.
+            otm_research = {
+                "status": "OBSERVATION_ONLY",
+                "instrument_key": otm.key,
+                "tsym": otm.tsym,
+                "strike": otm.strike,
+                "expiry": otm.expiry.isoformat(),
+                **otm_metrics,
+            }
+
         return {
             "tsym": selected.tsym, "lot": selected.lot, "strike": selected.strike,
             "expiry": selected.expiry.isoformat(), "_key": selected.key,
             "selection_status": status,
+            "moneyness": selected_label,
             "atm_reference": "FUTURES_PROXY" if sig.info.is_index else "CASH_SPOT",
+            "otm_research": otm_research,
             **metrics,
         }
 
@@ -292,17 +328,23 @@ class Engine:
         if sig.option is None:
             diag["rejects"]["option_unavailable"] += 1
             return False
-        option_key = sig.option.get("_key")
-        if option_key and self.market_stream is not None and option_key not in self._stream_keys:
-            base_keys = [item.key for item in (self.uni.normal if self.uni else []) if item.key]
-            base_set = set(base_keys)
-            option_keys = [item for item in self._stream_keys if item not in base_set]
-            option_keys.append(option_key)
-            self._stream_keys = list(dict.fromkeys(base_keys + option_keys[-1000:]))
-            try:
-                self.market_stream.set_keys(self._stream_keys)
-            except Exception:
-                log.exception("could not subscribe selected option quote for %s", sig.symbol)
+        option_keys_to_add = [sig.option.get("_key")]
+        otm_observation = sig.option.get("otm_research")
+        if isinstance(otm_observation, dict):
+            option_keys_to_add.append(otm_observation.get("instrument_key"))
+        option_keys_to_add = [key for key in option_keys_to_add if key]
+        if option_keys_to_add and self.market_stream is not None:
+            missing_keys = [key for key in option_keys_to_add if key not in self._stream_keys]
+            if missing_keys:
+                base_keys = [item.key for item in (self.uni.normal if self.uni else []) if item.key]
+                base_set = set(base_keys)
+                option_keys = [item for item in self._stream_keys if item not in base_set]
+                option_keys.extend(missing_keys)
+                self._stream_keys = list(dict.fromkeys(base_keys + option_keys[-1000:]))
+                try:
+                    self.market_stream.set_keys(self._stream_keys)
+                except Exception:
+                    log.exception("could not subscribe selected/research option quotes for %s", sig.symbol)
         details = {
             "engine_id": sig.module,
             "engine_version": getattr(MODULES.get(sig.module), "ENGINE_VERSION", "1.0.0"),
@@ -324,6 +366,22 @@ class Engine:
             option_tracking = {"instrument_key": sig.option.get("_key", ""), "tracking_status": "DISABLED"}
         option_tracking["selection_status"] = sig.option.get("selection_status")
         option_tracking["atm_reference"] = sig.option.get("atm_reference")
+        option_tracking["primary_moneyness"] = sig.option.get("moneyness")
+        otm = sig.option.get("otm_research")
+        if isinstance(otm, dict) and otm.get("instrument_key"):
+            if OPTION_PREMIUM_TRACKING:
+                option_tracking["otm_research"] = initial_option_tracking(
+                    otm["instrument_key"], otm,
+                    config.OPTION_MAX_QUOTE_AGE_SEC,
+                    config.OPTION_EST_ROUND_TRIP_FEE_PCT,
+                    config.OPTION_EST_SLIPPAGE_BPS_PER_SIDE,
+                )
+            else:
+                option_tracking["otm_research"] = {
+                    "instrument_key": otm["instrument_key"],
+                    "tracking_status": "DISABLED",
+                }
+            option_tracking["otm_research"]["status"] = "OBSERVATION_ONLY"
         row = {
             "module": sig.module, "symbol": sig.symbol, "side": sig.side,
             "bar_ts": sig.bar_ts.to_pydatetime() if hasattr(sig.bar_ts, "to_pydatetime") else sig.bar_ts,
@@ -373,10 +431,11 @@ class Engine:
         return rows
 
     def _track_option_quotes(self, rows: list[dict], diag: dict):
-        """Update option-premium MFE/MAE from fresh quotes; never gate signals."""
+        """Track selected and OTM-observation premiums independently; neither gates signals."""
         if not OPTION_PREMIUM_TRACKING or not rows:
             return
         keyed = []
+        tracking_by_id = {}
         for row in rows:
             tracking = row.get("option_tracking") or {}
             if isinstance(tracking, str):
@@ -385,14 +444,19 @@ class Engine:
                     tracking = json.loads(tracking)
                 except Exception:
                     tracking = {}
-            key = tracking.get("instrument_key")
-            if key:
-                keyed.append((row, key, tracking))
+            tracking_by_id[row["id"]] = tracking
+            primary_key = tracking.get("instrument_key")
+            if primary_key:
+                keyed.append((row, primary_key, tracking, "primary"))
+            otm_tracking = tracking.get("otm_research") or {}
+            if isinstance(otm_tracking, dict) and otm_tracking.get("instrument_key"):
+                keyed.append((row, otm_tracking["instrument_key"], otm_tracking, "otm_research"))
         if not keyed:
             return
+
         snapshots = {}
         if self.market_stream is not None:
-            for _row, key, _tracking in keyed:
+            for _row, key, _tracking, _slot in keyed:
                 try:
                     raw = stream_quote_snapshot(self.market_stream.quote(key))
                     if raw:
@@ -400,7 +464,7 @@ class Engine:
                 except Exception:
                     log.debug("stream option quote unavailable for %s", key)
         rest_keys = []
-        for _row, key, _tracking in keyed:
+        for _row, key, _tracking, _slot in keyed:
             raw = snapshots.get(key)
             metrics = snapshot_metrics(raw) if raw else {}
             age = metrics.get("quote_age_sec")
@@ -420,17 +484,38 @@ class Engine:
                         snapshots[key] = raw
             except Exception as exc:
                 log.warning("option premium tracking REST fallback failed: %s", type(exc).__name__)
-        for row, key, old in keyed:
+
+        updates = {}
+        for row, key, old_slot, slot in keyed:
             raw = snapshots.get(key)
             if raw is None:
                 continue
-            updated = update_option_tracking(old, snapshot_metrics(raw), config.OPTION_MAX_QUOTE_AGE_SEC)
-            if updated != old:
-                try:
-                    self.store.update_option_tracking(row["id"], updated)
-                except Exception:
-                    diag["rejects"]["option_tracking_storage_error"] += 1
-                    log.exception("could not persist option premium metrics for signal id=%s", row.get("id"))
+            metrics = snapshot_metrics(raw)
+            if slot == "primary":
+                root = updates.setdefault(row["id"], dict(tracking_by_id[row["id"]]))
+                updated = update_option_tracking(root, metrics, config.OPTION_MAX_QUOTE_AGE_SEC)
+                if updated != root:
+                    root.clear()
+                    root.update(updated)
+            else:
+                root = updates.setdefault(row["id"], dict(tracking_by_id[row["id"]]))
+                old_nested = root.get("otm_research") or old_slot
+                updated_nested = update_option_tracking(
+                    old_nested, metrics, config.OPTION_MAX_QUOTE_AGE_SEC,
+                )
+                updated_nested["status"] = "OBSERVATION_ONLY"
+                if updated_nested != old_nested:
+                    root["otm_research"] = updated_nested
+
+        for row in rows:
+            updated = updates.get(row.get("id"))
+            if updated is None or updated == (row.get("option_tracking") or {}):
+                continue
+            try:
+                self.store.update_option_tracking(row["id"], updated)
+            except Exception:
+                diag["rejects"]["option_tracking_storage_error"] += 1
+                log.exception("could not persist option premium metrics for signal id=%s", row.get("id"))
 
     def _deliver_pending(self, diag: dict):
         try:
