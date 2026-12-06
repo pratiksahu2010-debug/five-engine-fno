@@ -19,6 +19,7 @@ def _signal(module):
                     "instrument_key": f"{module}_ITM",
                     "entry_price": 100.0,
                     "estimated_total_cost_pct": 0.5,
+                    "lot_size": 50,
                 }
             }
         },
@@ -37,7 +38,7 @@ def test_same_net_roe_calculation_supports_both_retained_engines():
     a = calculate_net_option_roe(_signal("A"), [quote])
     hybrid_quote = dict(quote, instrument_key="HYBRID_ITM")
     hybrid = calculate_net_option_roe(_signal("HYBRID"), [hybrid_quote])
-    assert a["net_roe_pct"] == hybrid["net_roe_pct"] == 9.5
+    assert a["net_roe_pct"] == hybrid["net_roe_pct"] == 9.2717
 
 
 def test_sampler_tracks_and_closes_a_and_hybrid_independently():
