@@ -111,7 +111,8 @@ def load_rows(dsn: str):
                   FROM signals
                  WHERE module IN (%s, %s)
                    AND option_tracking IS NOT NULL
-                   AND option_tracking ? 'contract_research'
+                   AND (option_tracking ? 'contract_research'
+                        OR option_tracking ? 'instrument_key')
                  ORDER BY bar_ts, symbol
                 """,
                 ("A", "HYBRID"),
