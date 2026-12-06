@@ -17,7 +17,7 @@ def test_sampler_records_new_exchange_quotes_for_all_moneyness_candidates():
     stamp = int(datetime(2026, 12, 7, 4, 0, tzinfo=timezone.utc).timestamp() * 1000)
     quotes = {
         f"KEY_{label}": {
-            "exchange_ts_ms": stamp, "ltp": price, "bid": price - 0.1,
+            "exchange_ts_ms": stamp, "received_at_ms": stamp, "ltp": price, "bid": price - 0.1,
             "ask": price + 0.1, "bid_qty": 10, "ask_qty": 12, "volume": 100,
             "oi": 1000,
         }
@@ -63,7 +63,7 @@ def test_sampler_rejects_stale_or_untimestamped_quotes():
     now = datetime(2026, 12, 7, 4, 0, tzinfo=timezone.utc)
     stale_ms = int((now.timestamp() - 60) * 1000)
     stream = SimpleNamespace(quote=lambda _key: {
-        "exchange_ts_ms": stale_ms, "ltp": 10, "bid": 9.9, "ask": 10.1
+        "exchange_ts_ms": stale_ms, "received_at_ms": stale_ms, "ltp": 10, "bid": 9.9, "ask": 10.1
     })
     store = Store()
     sampler = OptionQuoteSampler(stream, store, max_quote_age_sec=20)
@@ -88,7 +88,7 @@ def test_sampler_rejects_future_dated_quotes():
     now = datetime(2026, 12, 7, 4, 0, tzinfo=timezone.utc)
     future_ms = int((now.timestamp() + 30) * 1000)
     stream = SimpleNamespace(quote=lambda _key: {
-        "exchange_ts_ms": future_ms, "ltp": 10, "bid": 9.9, "ask": 10.1
+        "exchange_ts_ms": future_ms, "received_at_ms": future_ms, "ltp": 10, "bid": 9.9, "ask": 10.1
     })
     store = Store()
     sampler = OptionQuoteSampler(stream, store, max_quote_age_sec=20)
@@ -97,3 +97,55 @@ def test_sampler_rejects_future_dated_quotes():
     }], now=now)
     assert sampler.sample_once(now=now) == 0
     assert store.rows == []
+
+
+def test_sampler_records_book_changes_when_last_trade_time_is_unchanged():
+    trade_ms = int(datetime(2026, 12, 7, 4, 0, tzinfo=timezone.utc).timestamp() * 1000)
+    receive_ms = trade_ms
+    quote = {
+        "exchange_ts_ms": trade_ms, "received_at_ms": receive_ms,
+        "ltp": 10.0, "bid": 9.9, "ask": 10.1, "bid_qty": 10, "ask_qty": 10,
+    }
+    stream = SimpleNamespace(quote=lambda _key: dict(quote))
+    store = Store()
+    sampler = OptionQuoteSampler(stream, store)
+    now = datetime.fromtimestamp(receive_ms / 1000, tz=timezone.utc)
+    sampler.sync_open_signals([{
+        "id": 5, "module": "A", "option_tracking": {"instrument_key": "OPTION_KEY"}
+    }], module="A", now=now)
+    assert sampler.sample_once(now=now) == 1
+
+    # New order-book state arrives, but the last trade timestamp is unchanged.
+    quote["received_at_ms"] += 1000
+    quote["bid"] = 9.95
+    quote["ask"] = 10.05
+    later = datetime.fromtimestamp(quote["received_at_ms"] / 1000, tz=timezone.utc)
+    assert sampler.sample_once(now=later) == 1
+    assert len(store.rows) == 2
+    assert store.rows[0]["exchange_trade_timestamp"] == store.rows[1]["exchange_trade_timestamp"]
+    assert store.rows[0]["quote_timestamp"] != store.rows[1]["quote_timestamp"]
+
+
+def test_sampler_retries_same_quote_after_storage_failure():
+    stamp = int(datetime(2026, 12, 7, 4, 0, tzinfo=timezone.utc).timestamp() * 1000)
+    quote = {"exchange_ts_ms": stamp, "received_at_ms": stamp, "ltp": 10,
+             "bid": 9.9, "ask": 10.1}
+    class FlakyStore(Store):
+        def __init__(self):
+            super().__init__()
+            self.fail = True
+        def add_option_quote_observations(self, rows):
+            if self.fail:
+                self.fail = False
+                raise RuntimeError("temporary database error")
+            return super().add_option_quote_observations(rows)
+
+    store = FlakyStore()
+    sampler = OptionQuoteSampler(SimpleNamespace(quote=lambda _key: quote), store)
+    now = datetime.fromtimestamp(stamp / 1000, tz=timezone.utc)
+    sampler.sync_open_signals([{
+        "id": 6, "module": "A", "option_tracking": {"instrument_key": "OPTION_KEY"}
+    }], module="A", now=now)
+    assert sampler.sample_once(now=now) == 0
+    assert sampler.sample_once(now=now) == 1
+    assert len(store.rows) == 1

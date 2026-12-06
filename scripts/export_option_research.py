@@ -104,9 +104,45 @@ def load_rows(dsn: str):
             return cursor.fetchall()
 
 
+QUOTE_COLUMNS = [
+    "signal_id", "module", "symbol", "side", "underlying_entry", "moneyness",
+    "candidate_status", "instrument_key", "quote_timestamp", "quote_received_at",
+    "exchange_trade_timestamp", "bid", "ask", "ltp", "bid_qty", "ask_qty",
+    "volume", "open_interest", "spread_pct", "quote_age_sec",
+    "implied_volatility", "delta", "gamma", "theta", "vega",
+]
+
+
+def load_quote_tape(dsn: str):
+    try:
+        import psycopg2
+        from psycopg2.extras import RealDictCursor
+    except ImportError as exc:
+        raise SystemExit("Install psycopg2-binary before running this exporter") from exc
+
+    with psycopg2.connect(dsn) as connection:
+        with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
+                """
+                SELECT signal_id, module, symbol, side, underlying_entry, moneyness,
+                       candidate_status, instrument_key, quote_timestamp, quote_received_at,
+                       exchange_trade_timestamp, bid, ask, ltp, bid_qty, ask_qty,
+                       volume, open_interest, spread_pct, quote_age_sec,
+                       implied_volatility, delta, gamma, theta, vega
+                  FROM option_quote_observations
+                 WHERE module = %s
+                 ORDER BY quote_received_at, signal_id, instrument_key
+                """,
+                ("A",),
+            )
+            return cursor.fetchall()
+
+
 def main():
     parser = argparse.ArgumentParser(description="Export Engine A option premium research observations")
     parser.add_argument("--out", default="engine_a_option_research.csv")
+    parser.add_argument("--quotes-out", default=None,
+                        help="CSV path for raw quote tape (default: <out>_quote_tape.csv)")
     parser.add_argument("--database-url", default=os.getenv("DATABASE_URL") or os.getenv("NEON_DATABASE_URL"))
     args = parser.parse_args()
     if not args.database_url:
@@ -120,7 +156,18 @@ def main():
         writer.writeheader()
         writer.writerows(records)
 
-    print(f"Exported {len(records)} contract observations from Engine A to {output}")
+    quote_records = load_quote_tape(args.database_url)
+    quote_output = Path(args.quotes_out) if args.quotes_out else output.with_name(
+        output.stem + "_quote_tape.csv"
+    )
+    quote_output.parent.mkdir(parents=True, exist_ok=True)
+    with quote_output.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=QUOTE_COLUMNS, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(quote_records)
+
+    print(f"Exported {len(records)} contract summaries from Engine A to {output}")
+    print(f"Exported {len(quote_records)} timestamped quote rows to {quote_output}")
     print("No database writes or broker requests were made.")
 
 

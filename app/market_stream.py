@@ -93,8 +93,8 @@ class UpstoxMarketStream:
                         timeout_sec=2.0, poll_sec=0.1):
         """Wait briefly for fresh first ticks after a lazy option subscription.
 
-        Exchange timestamps, not local receipt time, determine freshness. A
-        missing/stale quote remains missing when the bounded wait expires.
+        Local feed receipt time determines quote freshness; LTPC.ltt is only
+        the last-trade time. A missing/stale quote remains missing on timeout.
         """
         import time
 
@@ -108,7 +108,7 @@ class UpstoxMarketStream:
                 if not quote:
                     continue
                 try:
-                    stamp_ms = float(quote.get("exchange_ts_ms") or 0)
+                    stamp_ms = float(quote.get("received_at_ms") or 0)
                     age_sec = (now_ms - stamp_ms) / 1000.0
                 except (TypeError, ValueError):
                     continue
@@ -303,7 +303,9 @@ class UpstoxMarketStream:
     def _consume(self, payload):
         response = pb.FeedResponse()
         response.ParseFromString(payload)
-        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        received_at = datetime.now(timezone.utc)
+        now = received_at.isoformat(timespec="milliseconds")
+        received_at_ms = int(received_at.timestamp() * 1000)
         updates = {}
         for key, feed in response.feeds.items():
             kind = feed.WhichOneof("FeedUnion")
@@ -334,14 +336,21 @@ class UpstoxMarketStream:
                 continue
             quote = {
                 "ltp": ltp,
+                # LTPC.ltt is last-traded time, not a book-update timestamp.
                 "exchange_ts_ms": exchange_ts_ms,
                 "received_at": now,
+                "received_at_ms": received_at_ms,
                 "volume": None,
                 "oi": None,
                 "bid": None,
                 "ask": None,
                 "bid_qty": None,
                 "ask_qty": None,
+                "implied_volatility": None,
+                "delta": None,
+                "gamma": None,
+                "theta": None,
+                "vega": None,
             }
             if market_body is not None:
                 quote["volume"] = int(market_body.vtt)
@@ -352,6 +361,12 @@ class UpstoxMarketStream:
                     quote["ask"] = float(levels[0].askP)
                     quote["bid_qty"] = int(levels[0].bidQ)
                     quote["ask_qty"] = int(levels[0].askQ)
+                quote["implied_volatility"] = float(market_body.iv) if market_body.iv > 0 else None
+                if market_body.HasField("optionGreeks"):
+                    quote["delta"] = float(market_body.optionGreeks.delta)
+                    quote["gamma"] = float(market_body.optionGreeks.gamma)
+                    quote["theta"] = float(market_body.optionGreeks.theta)
+                    quote["vega"] = float(market_body.optionGreeks.vega)
             elif first_level_body is not None:
                 quote["volume"] = int(first_level_body.vtt)
                 quote["oi"] = float(first_level_body.oi)
@@ -359,6 +374,12 @@ class UpstoxMarketStream:
                 quote["ask"] = float(first_level_body.firstDepth.askP)
                 quote["bid_qty"] = int(first_level_body.firstDepth.bidQ)
                 quote["ask_qty"] = int(first_level_body.firstDepth.askQ)
+                quote["implied_volatility"] = float(first_level_body.iv) if first_level_body.iv > 0 else None
+                if first_level_body.HasField("optionGreeks"):
+                    quote["delta"] = float(first_level_body.optionGreeks.delta)
+                    quote["gamma"] = float(first_level_body.optionGreeks.gamma)
+                    quote["theta"] = float(first_level_body.optionGreeks.theta)
+                    quote["vega"] = float(first_level_body.optionGreeks.vega)
             updates[key] = quote
 
         with self._lock:
@@ -367,11 +388,19 @@ class UpstoxMarketStream:
                 previous = self._quotes.get(key)
                 previous_ts = int(previous.get("exchange_ts_ms") or 0) if previous else 0
                 incoming_ts = int(quote.get("exchange_ts_ms") or 0)
-                # Upstox WebSocket delivery can be reordered or duplicated.
-                # Only a strictly newer exchange timestamp refreshes quote
-                # freshness; duplicate ticks must not keep a dead feed alive.
-                if previous_ts > 0 and incoming_ts <= previous_ts:
+                # Reject out-of-order trades, but preserve changed book updates
+                # when LTPC.ltt (last-traded time) has not changed.
+                if previous_ts > 0 and incoming_ts < previous_ts:
                     continue
+                if previous is not None:
+                    market_fields = (
+                        "ltp", "bid", "ask", "bid_qty", "ask_qty", "volume", "oi",
+                        "implied_volatility", "delta", "gamma", "theta", "vega",
+                    )
+                    if incoming_ts == previous_ts and all(
+                        previous.get(field) == quote.get(field) for field in market_fields
+                    ):
+                        continue
                 self._quotes[key] = quote
                 accepted += 1
             self.ticks += accepted

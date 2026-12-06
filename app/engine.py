@@ -565,6 +565,7 @@ class Engine:
                     "moneyness": label or ("OTM" if slot == "otm_research" else "PRIMARY"),
                     "candidate_status": old_slot.get("status", "OBSERVATION_ONLY"),
                     "instrument_key": key, "quote_timestamp": quote_timestamp,
+                    "exchange_trade_timestamp": metrics.get("exchange_trade_timestamp"),
                     "bid": metrics.get("bid"), "ask": metrics.get("ask"), "ltp": metrics.get("ltp"),
                     "bid_qty": metrics.get("bid_qty"), "ask_qty": metrics.get("ask_qty"),
                     "volume": metrics.get("volume"), "open_interest": metrics.get("oi"),
@@ -691,13 +692,20 @@ class Engine:
                     diag["scope"] = "disabled"
                     output[module_id] = diag
                     continue
+                open_rows_loaded = True
                 try:
                     open_rows = self.store.open_signals(now.date(), module_id)
                 except Exception:
                     log.exception("could not batch-load open signals for engine %s", module_id)
                     open_rows = []
-                if self.option_quote_sampler is not None:
-                    self.option_quote_sampler.sync_open_signals(open_rows, module=module_id, now=now)
+                    open_rows_loaded = False
+                # A failed database read is not evidence that tracked signals
+                # closed. Do not advance the sampler's post-close lifecycle.
+                if (open_rows_loaded and self.option_quote_sampler is not None
+                        and module_id == "A"):
+                    self.option_quote_sampler.sync_open_signals(
+                        open_rows, module="A", now=now
+                    )
                 open_by_symbol = {}
                 for open_row in open_rows:
                     open_by_symbol.setdefault(open_row.get("symbol", ""), []).append(open_row)
