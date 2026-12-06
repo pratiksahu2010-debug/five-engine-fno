@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from app.option_quote_sampler import OptionQuoteSampler
+from app.db import MemoryStore
 
 
 class Store:
@@ -287,3 +288,47 @@ def test_two_signals_on_same_underlying_keep_contract_quotes_isolated():
     assert sampler.sample_once(now=now) == 2
     pairs = {(row["signal_id"], row["instrument_key"]) for row in store.rows}
     assert pairs == {(101, "RELIANCE_CALL_1"), (202, "RELIANCE_PUT_2")}
+
+
+
+def test_duplicate_quote_observation_enriches_missing_order_book_fields():
+    store = MemoryStore()
+    base = {
+        "signal_id": 77, "instrument_key": "OPT_77",
+        "quote_timestamp": "2026-12-07T04:00:00+00:00",
+        "bid": 10.0, "ask": 10.2, "bid_qty": None, "ask_qty": None,
+        "book_received_at": None, "book_quote_age_sec": None,
+    }
+    enriched = base | {
+        "bid_qty": 100, "ask_qty": 120,
+        "book_received_at": "2026-12-07T04:00:00+00:00",
+        "book_quote_age_sec": 0.0,
+    }
+    assert store.add_option_quote_observations([base]) == 1
+    assert store.add_option_quote_observations([enriched]) == 0
+    assert len(store.option_quote_observations) == 1
+    saved = store.option_quote_observations[0]
+    assert saved["book_received_at"] == enriched["book_received_at"]
+    assert saved["bid_qty"] == 100
+    assert saved["ask_qty"] == 120
+
+
+def test_duplicate_quote_observation_never_erases_existing_book_fields():
+    store = MemoryStore()
+    enriched = {
+        "signal_id": 78, "instrument_key": "OPT_78",
+        "quote_timestamp": "2026-12-07T04:00:00+00:00",
+        "bid": 10.0, "ask": 10.2, "bid_qty": 100, "ask_qty": 120,
+        "book_received_at": "2026-12-07T04:00:00+00:00",
+        "book_quote_age_sec": 0.0,
+    }
+    sparse = enriched | {
+        "bid_qty": None, "ask_qty": None,
+        "book_received_at": None, "book_quote_age_sec": None,
+    }
+    store.add_option_quote_observations([enriched])
+    store.add_option_quote_observations([sparse])
+    saved = store.option_quote_observations[0]
+    assert saved["book_received_at"] == enriched["book_received_at"]
+    assert saved["bid_qty"] == 100
+    assert saved["ask_qty"] == 120
