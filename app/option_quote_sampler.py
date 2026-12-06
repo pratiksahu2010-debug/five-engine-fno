@@ -120,6 +120,7 @@ class OptionQuoteSampler:
                     continue
                 trade_stamp_ms = int(raw.get("exchange_ts_ms") or 0)
                 received_stamp_ms = int(raw.get("received_at_ms") or 0)
+                book_received_stamp_ms = int(raw.get("book_received_at_ms") or 0)
                 ltp = float(raw.get("ltp") or 0)
                 if trade_stamp_ms <= 0 or received_stamp_ms <= 0 or ltp <= 0:
                     continue
@@ -148,6 +149,10 @@ class OptionQuoteSampler:
                     (ask - bid) / ((ask + bid) / 2.0) * 100.0
                     if bid is not None and ask is not None and ask >= bid else None
                 )
+                book_age_sec = (
+                    now.timestamp() - book_received_stamp_ms / 1000.0
+                    if book_received_stamp_ms > 0 else None
+                )
                 observations.append({
                     **{key: signal.get(key) for key in (
                         "signal_id", "module", "symbol", "side", "underlying_entry"
@@ -158,6 +163,12 @@ class OptionQuoteSampler:
                     "quote_timestamp": datetime.fromtimestamp(
                         received_stamp_ms / 1000.0, tz=timezone.utc
                     ).isoformat(),
+                    "book_received_at": (
+                        datetime.fromtimestamp(
+                            book_received_stamp_ms / 1000.0, tz=timezone.utc
+                        ).isoformat() if book_received_stamp_ms > 0 else None
+                    ),
+                    "book_quote_age_sec": book_age_sec,
                     "exchange_trade_timestamp": datetime.fromtimestamp(
                         trade_stamp_ms / 1000.0, tz=timezone.utc
                     ).isoformat(),
