@@ -462,6 +462,50 @@ class Engine:
         diag["signals"] += 1
         return True
 
+    def _ensure_option_stream_keys(self, rows: list[dict]):
+        """Restore option subscriptions for persisted open A/Hybrid signals after restart."""
+        if self.market_stream is None or not rows:
+            return
+        option_keys = []
+        for row in rows:
+            tracking = row.get("option_tracking") or {}
+            if isinstance(tracking, str):
+                try:
+                    import json
+                    tracking = json.loads(tracking)
+                except (TypeError, ValueError):
+                    tracking = {}
+            if not isinstance(tracking, dict):
+                continue
+            primary = tracking.get("instrument_key")
+            if primary:
+                option_keys.append(primary)
+            research = tracking.get("contract_research") or {}
+            if isinstance(research, dict):
+                option_keys.extend(
+                    state.get("instrument_key")
+                    for state in research.values()
+                    if isinstance(state, dict) and state.get("instrument_key")
+                )
+            otm = tracking.get("otm_research") or {}
+            if isinstance(otm, dict) and otm.get("instrument_key"):
+                option_keys.append(otm["instrument_key"])
+        option_keys = list(dict.fromkeys(key for key in option_keys if key))
+        if not option_keys:
+            return
+        base_keys = [item.key for item in (self.uni.normal if self.uni else []) if item.key]
+        base_set = set(base_keys)
+        existing_options = [key for key in self._stream_keys if key not in base_set]
+        combined = list(dict.fromkeys(base_keys + existing_options + option_keys))
+        combined = base_keys + combined[len(base_keys):][-1000:]
+        if combined == self._stream_keys:
+            return
+        try:
+            self.market_stream.set_keys(combined)
+            self._stream_keys = combined
+        except Exception:
+            log.exception("could not restore option quote subscriptions for open signals")
+
     def _track_open(self, module: str, symbol: str, frame: pd.DataFrame, now: datetime,
                     diag: dict, rows: Optional[list] = None):
         if rows is None:
@@ -710,6 +754,10 @@ class Engine:
                     log.exception("could not batch-load open signals for engine %s", module_id)
                     open_rows = []
                     open_rows_loaded = False
+                # Restore option instrument subscriptions after process restarts,
+                # then sync each engine's independent post-close quote lifecycle.
+                if open_rows_loaded and module_id in ("A", "HYBRID"):
+                    self._ensure_option_stream_keys(open_rows)
                 # A failed database read is not evidence that tracked signals
                 # closed. Do not advance the sampler's post-close lifecycle.
                 if (open_rows_loaded and self.option_quote_sampler is not None
