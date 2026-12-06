@@ -171,29 +171,29 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
     gross_per_unit = exit_bid - entry
     gross_roe_pct = gross_per_unit / entry * 100.0
 
+    # A partial reconciliation is not a complete cost total. In particular,
+    # missing exchange/STT/stamp/GST fields must never silently become zero.
+    # The database reconciliation writer stores an explicit total_cost_rupees;
+    # without it, fall back to the transparent Upstox estimate.
     total_actual_cost = _number(actual.get("total_cost_rupees"))
-    if total_actual_cost is None and actual:
-        total_actual_cost = sum(
-            _number(actual.get(key)) or 0.0
-            for key in ("brokerage_rupees", "other_fees_rupees", "slippage_rupees")
-        )
 
     if (actual_quantity is not None and actual_quantity > 0
             and total_actual_cost is not None and total_actual_cost >= 0):
         cost_per_unit = total_actual_cost / actual_quantity
         cost_basis = "ACTUAL_RECONCILED"
         quantity_basis = "ACTUAL_QUANTITY"
+        component_keys = ("brokerage_rupees", "other_fees_rupees", "slippage_rupees")
         cost_breakdown = {
-            "brokerage_rupees": _number(actual.get("brokerage_rupees")),
-            "other_fees_rupees": _number(actual.get("other_fees_rupees")),
-            "slippage_rupees": _number(actual.get("slippage_rupees")),
-            "total_cost_rupees": total_actual_cost,
+            key: _number(actual.get(key)) for key in component_keys
         }
+        cost_breakdown["total_cost_rupees"] = total_actual_cost
+        cost_breakdown_complete = all(value is not None for value in cost_breakdown.values())
         quantity = actual_quantity
     else:
         cost_breakdown = estimate_upstox_nse_option_costs(entry, exit_bid, quantity)
         cost_per_unit = cost_breakdown["total_cost_rupees"] / quantity
         cost_basis = "UPSTOX_NSE_ESTIMATE"
+        cost_breakdown_complete = True
         quantity_basis = (
             "ACTUAL_QUANTITY" if actual_quantity is not None and actual_quantity > 0
             else "ONE_LOT_ASSUMED"
@@ -216,22 +216,23 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
         "gross_roe_pct": round(gross_roe_pct, 4),
         "cost_per_unit": round(cost_per_unit, 4),
         "cost_basis": cost_basis,
+        "cost_breakdown_completeness": "FULL" if cost_breakdown_complete else "TOTAL_ONLY",
         "quantity_basis": quantity_basis,
         "net_pnl_per_unit": round(net_per_unit, 4),
         "net_roe_pct": round(net_roe_pct, 4),
         "quantity": int(quantity),
         "capital_deployed_rupees": round(capital, 2),
         "net_pnl_rupees": round(net_pnl, 2),
-        "brokerage_rupees": round(_number(cost_breakdown.get("brokerage_rupees")) or 0.0, 4),
-        "exchange_charges_rupees": round(_number(cost_breakdown.get("exchange_charges_rupees")) or 0.0, 4),
-        "stt_rupees": round(_number(cost_breakdown.get("stt_rupees")) or 0.0, 4),
-        "stamp_duty_rupees": round(_number(cost_breakdown.get("stamp_duty_rupees")) or 0.0, 4),
-        "sebi_charges_rupees": round(_number(cost_breakdown.get("sebi_charges_rupees")) or 0.0, 4),
-        "ipft_charges_rupees": round(_number(cost_breakdown.get("ipft_charges_rupees")) or 0.0, 6),
-        "gst_rupees": round(_number(cost_breakdown.get("gst_rupees")) or 0.0, 4),
-        "other_fees_rupees": round(_number(cost_breakdown.get("other_fees_rupees")) or 0.0, 4),
-        "slippage_rupees": round(_number(cost_breakdown.get("slippage_rupees")) or 0.0, 4),
-        "total_cost_rupees": round(_number(cost_breakdown.get("total_cost_rupees")) or 0.0, 4),
+        "brokerage_rupees": (round(_number(cost_breakdown.get("brokerage_rupees")), 4) if _number(cost_breakdown.get("brokerage_rupees")) is not None else None),
+        "exchange_charges_rupees": (round(_number(cost_breakdown.get("exchange_charges_rupees")), 4) if _number(cost_breakdown.get("exchange_charges_rupees")) is not None else None),
+        "stt_rupees": (round(_number(cost_breakdown.get("stt_rupees")), 4) if _number(cost_breakdown.get("stt_rupees")) is not None else None),
+        "stamp_duty_rupees": (round(_number(cost_breakdown.get("stamp_duty_rupees")), 4) if _number(cost_breakdown.get("stamp_duty_rupees")) is not None else None),
+        "sebi_charges_rupees": (round(_number(cost_breakdown.get("sebi_charges_rupees")), 4) if _number(cost_breakdown.get("sebi_charges_rupees")) is not None else None),
+        "ipft_charges_rupees": (round(_number(cost_breakdown.get("ipft_charges_rupees")), 6) if _number(cost_breakdown.get("ipft_charges_rupees")) is not None else None),
+        "gst_rupees": (round(_number(cost_breakdown.get("gst_rupees")), 4) if _number(cost_breakdown.get("gst_rupees")) is not None else None),
+        "other_fees_rupees": (round(_number(cost_breakdown.get("other_fees_rupees")), 4) if _number(cost_breakdown.get("other_fees_rupees")) is not None else None),
+        "slippage_rupees": (round(_number(cost_breakdown.get("slippage_rupees")), 4) if _number(cost_breakdown.get("slippage_rupees")) is not None else None),
+        "total_cost_rupees": (round(_number(cost_breakdown.get("total_cost_rupees")), 4) if _number(cost_breakdown.get("total_cost_rupees")) is not None else None),
         "exit_book_age_sec": round(_number(quote.get("book_quote_age_sec")), 3),
     }
 
