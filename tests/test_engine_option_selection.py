@@ -54,6 +54,11 @@ def test_call_selects_only_liquid_atm_or_itm_and_tracks_otm_separately(monkeypat
     assert result["_key"] == "ITM_KEY"
     assert result["otm_research"]["instrument_key"] == "OTM_KEY"
     assert result["otm_research"]["status"] == "OBSERVATION_ONLY"
+    assert set(result["contract_candidates"]) == {"ATM", "ITM", "OTM"}
+    assert result["contract_candidates"]["ATM"]["instrument_key"] == "ATM_KEY"
+    assert result["contract_candidates"]["ITM"]["instrument_key"] == "ITM_KEY"
+    assert result["contract_candidates"]["ITM"]["status"] == "SELECTED"
+    assert result["contract_candidates"]["OTM"]["status"] == "OBSERVATION_ONLY"
 
 
 def test_put_selects_only_liquid_atm_or_itm_and_tracks_otm_separately(monkeypatch):
