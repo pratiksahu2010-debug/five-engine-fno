@@ -5,6 +5,16 @@ import app.engine as engine_module
 from app.options import initial_option_tracking
 
 
+def quote(age=2, timestamp="2026-12-01T04:00:00+00:00", bid=10.0, ask=10.2, ltp=10.1):
+    return {
+        "quote_age_sec": age,
+        "quote_timestamp": timestamp,
+        "bid": bid,
+        "ask": ask,
+        "ltp": ltp,
+    }
+
+
 def test_engine_persists_independent_atm_itm_otm_quote_excursions(monkeypatch):
     monkeypatch.setattr(engine_module, "snapshot_metrics", lambda raw: raw)
     base_ts = "2026-12-01T04:00:00+00:00"
