@@ -710,9 +710,9 @@ class Engine:
                 # A failed database read is not evidence that tracked signals
                 # closed. Do not advance the sampler's post-close lifecycle.
                 if (open_rows_loaded and self.option_quote_sampler is not None
-                        and module_id == "A"):
+                        and module_id in ("A", "HYBRID")):
                     self.option_quote_sampler.sync_open_signals(
-                        open_rows, module="A", now=now
+                        open_rows, module=module_id, now=now
                     )
                 open_by_symbol = {}
                 for open_row in open_rows:
@@ -764,6 +764,13 @@ class Engine:
                         continue
                     self._persist_and_notify(signal, now, diag)
                 self._track_option_quotes(module_open_rows, diag)
+                # Sync again after outcome tracking so a signal closed in this
+                # cycle is marked closed immediately and its final option bid
+                # can be sampled for net-ROE reporting.
+                if self.option_quote_sampler is not None and module_id in ("A", "HYBRID"):
+                    self.option_quote_sampler.sync_open_signals(
+                        module_open_rows, module=module_id, now=now
+                    )
                 diag["evaluate_seconds"] = round(_time.monotonic() - evaluate_started, 3)
                 diag["duration_seconds"] = round(_time.monotonic() - started, 3)
                 output[module_id] = diag
