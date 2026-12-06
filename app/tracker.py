@@ -10,6 +10,8 @@ R result: SL = -1R; TP1_BE = +0.5*R1; TP2 = 0.5*R1 + 0.5*R2; EOD = mark-to-marke
 The replay always starts from the signal bar, so it is idempotent across cycles/restarts.
 """
 from datetime import time
+
+LIVE_SESSION_END = time(15, 15)
 from typing import Optional
 
 import pandas as pd
