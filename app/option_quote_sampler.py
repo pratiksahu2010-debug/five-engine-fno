@@ -121,8 +121,10 @@ class OptionQuoteSampler:
                 ltp = float(raw.get("ltp") or 0)
                 if stamp_ms <= 0 or ltp <= 0:
                     continue
-                age = max(0.0, now.timestamp() - stamp_ms / 1000.0)
-                if age > self.max_quote_age_sec:
+                age = now.timestamp() - stamp_ms / 1000.0
+                # A future exchange timestamp indicates clock skew or malformed
+                # provider data; never treat it as a fresh quote.
+                if age < 0 or age > self.max_quote_age_sec:
                     continue
                 sample_key = (signal["signal_id"], instrument_key)
                 with self._lock:
