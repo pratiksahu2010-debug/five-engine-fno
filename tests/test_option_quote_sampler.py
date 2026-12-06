@@ -174,3 +174,34 @@ def test_sampler_exposes_stale_book_age_separately_from_fresh_ltp():
     assert sampler.sample_once(now=now) == 1
     assert store.rows[0]["quote_age_sec"] == 0
     assert store.rows[0]["book_quote_age_sec"] == 45
+
+
+
+def test_sampler_records_executable_book_without_last_trade_price():
+    stamp = int(datetime(2026, 12, 7, 4, 0, tzinfo=timezone.utc).timestamp() * 1000)
+    quote = {
+        "exchange_ts_ms": 0,
+        "received_at_ms": stamp,
+        "book_received_at_ms": stamp,
+        "ltp": None,
+        "bid": 9.9,
+        "ask": 10.1,
+        "bid_qty": 20,
+        "ask_qty": 25,
+        "volume": 0,
+        "oi": 1000,
+    }
+    store = Store()
+    sampler = OptionQuoteSampler(SimpleNamespace(quote=lambda _key: quote), store)
+    now = datetime.fromtimestamp(stamp / 1000, tz=timezone.utc)
+    sampler.sync_open_signals([{
+        "id": 9, "module": "A", "option_tracking": {"instrument_key": "OPTION_KEY"}
+    }], module="A", now=now)
+
+    assert sampler.sample_once(now=now) == 1
+    row = store.rows[0]
+    assert row["ltp"] is None
+    assert row["exchange_trade_timestamp"] is None
+    assert row["bid"] == 9.9
+    assert row["bid_qty"] == 20
+    assert row["book_received_at"] is not None
