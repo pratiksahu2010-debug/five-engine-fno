@@ -524,6 +524,10 @@ class Engine:
                 self.store.update_target_times(row["id"], tp1_bars, tp2_bars)
                 if status != row["status"]:
                     self.store.update_outcome(row["id"], status, rr, closed_at=exit_confirmation_time)
+                    if (status not in ("OPEN", "TP1") and exit_confirmation_time is not None
+                            and self.option_quote_sampler is not None
+                            and module in ("A", "HYBRID")):
+                        self.option_quote_sampler.mark_signal_closed(row, exit_confirmation_time)
                 # TP1 is a partial exit, not a fully closed trade. Keep it in
                 # the active set until breakeven, TP2, SL, or EOD completes it.
                 if status in ("OPEN", "TP1"):
