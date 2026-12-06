@@ -306,6 +306,7 @@ class Engine:
             # subscribed for premium tracking, or used to determine signal levels.
             otm_research = {
                 "status": "OBSERVATION_ONLY",
+                "instrument_key": otm.key,
                 "tsym": otm.tsym,
                 "strike": otm.strike,
                 "expiry": otm.expiry.isoformat(),
@@ -359,6 +360,22 @@ class Engine:
             option_tracking = {"instrument_key": sig.option.get("_key", ""), "tracking_status": "DISABLED"}
         option_tracking["selection_status"] = sig.option.get("selection_status")
         option_tracking["atm_reference"] = sig.option.get("atm_reference")
+        option_tracking["primary_moneyness"] = sig.option.get("moneyness")
+        otm = sig.option.get("otm_research")
+        if isinstance(otm, dict) and otm.get("instrument_key"):
+            if OPTION_PREMIUM_TRACKING:
+                option_tracking["otm_research"] = initial_option_tracking(
+                    otm["instrument_key"], otm,
+                    config.OPTION_MAX_QUOTE_AGE_SEC,
+                    config.OPTION_EST_ROUND_TRIP_FEE_PCT,
+                    config.OPTION_EST_SLIPPAGE_BPS_PER_SIDE,
+                )
+            else:
+                option_tracking["otm_research"] = {
+                    "instrument_key": otm["instrument_key"],
+                    "tracking_status": "DISABLED",
+                }
+            option_tracking["otm_research"]["status"] = "OBSERVATION_ONLY"
         row = {
             "module": sig.module, "symbol": sig.symbol, "side": sig.side,
             "bar_ts": sig.bar_ts.to_pydatetime() if hasattr(sig.bar_ts, "to_pydatetime") else sig.bar_ts,
@@ -408,7 +425,7 @@ class Engine:
         return rows
 
     def _track_option_quotes(self, rows: list[dict], diag: dict):
-        """Update option-premium MFE/MAE from fresh quotes; never gate signals."""
+        """Track selected and OTM-observation premiums independently; neither gates signals."""
         if not OPTION_PREMIUM_TRACKING or not rows:
             return
         keyed = []
@@ -420,14 +437,18 @@ class Engine:
                     tracking = json.loads(tracking)
                 except Exception:
                     tracking = {}
-            key = tracking.get("instrument_key")
-            if key:
-                keyed.append((row, key, tracking))
+            primary_key = tracking.get("instrument_key")
+            if primary_key:
+                keyed.append((row, primary_key, tracking, "primary"))
+            otm_tracking = tracking.get("otm_research") or {}
+            if isinstance(otm_tracking, dict) and otm_tracking.get("instrument_key"):
+                keyed.append((row, otm_tracking["instrument_key"], otm_tracking, "otm_research"))
         if not keyed:
             return
+
         snapshots = {}
         if self.market_stream is not None:
-            for _row, key, _tracking in keyed:
+            for _row, key, _tracking, _slot in keyed:
                 try:
                     raw = stream_quote_snapshot(self.market_stream.quote(key))
                     if raw:
@@ -435,7 +456,7 @@ class Engine:
                 except Exception:
                     log.debug("stream option quote unavailable for %s", key)
         rest_keys = []
-        for _row, key, _tracking in keyed:
+        for _row, key, _tracking, _slot in keyed:
             raw = snapshots.get(key)
             metrics = snapshot_metrics(raw) if raw else {}
             age = metrics.get("quote_age_sec")
@@ -455,17 +476,38 @@ class Engine:
                         snapshots[key] = raw
             except Exception as exc:
                 log.warning("option premium tracking REST fallback failed: %s", type(exc).__name__)
-        for row, key, old in keyed:
+
+        updates = {}
+        for row, key, old_slot, slot in keyed:
             raw = snapshots.get(key)
             if raw is None:
                 continue
-            updated = update_option_tracking(old, snapshot_metrics(raw), config.OPTION_MAX_QUOTE_AGE_SEC)
-            if updated != old:
-                try:
-                    self.store.update_option_tracking(row["id"], updated)
-                except Exception:
-                    diag["rejects"]["option_tracking_storage_error"] += 1
-                    log.exception("could not persist option premium metrics for signal id=%s", row.get("id"))
+            metrics = snapshot_metrics(raw)
+            if slot == "primary":
+                root = updates.setdefault(row["id"], dict(row.get("option_tracking") or {}))
+                updated = update_option_tracking(root, metrics, config.OPTION_MAX_QUOTE_AGE_SEC)
+                if updated != root:
+                    root.clear()
+                    root.update(updated)
+            else:
+                root = updates.setdefault(row["id"], dict(row.get("option_tracking") or {}))
+                old_nested = root.get("otm_research") or old_slot
+                updated_nested = update_option_tracking(
+                    old_nested, metrics, config.OPTION_MAX_QUOTE_AGE_SEC,
+                )
+                updated_nested["status"] = "OBSERVATION_ONLY"
+                if updated_nested != old_nested:
+                    root["otm_research"] = updated_nested
+
+        for row in rows:
+            updated = updates.get(row.get("id"))
+            if updated is None or updated == (row.get("option_tracking") or {}):
+                continue
+            try:
+                self.store.update_option_tracking(row["id"], updated)
+            except Exception:
+                diag["rejects"]["option_tracking_storage_error"] += 1
+                log.exception("could not persist option premium metrics for signal id=%s", row.get("id"))
 
     def _deliver_pending(self, diag: dict):
         try:
