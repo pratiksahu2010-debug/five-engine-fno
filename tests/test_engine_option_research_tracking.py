@@ -11,6 +11,8 @@ def quote(age=2, timestamp="2026-12-01T04:00:00+00:00", bid=10.0, ask=10.2, ltp=
         "quote_timestamp": timestamp,
         "bid": bid,
         "ask": ask,
+        "bid_qty": 10,
+        "ask_qty": 12,
         "ltp": ltp,
     }
 

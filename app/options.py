@@ -153,15 +153,18 @@ def initial_option_tracking(instrument_key: str, metrics: dict, max_quote_age_se
                             fee_pct: float = 0.0, slippage_bps_per_side: float = 0.0) -> dict:
     """Freeze a conservative option entry reference from a fresh signal-time quote.
 
-    Long option entries use the ask; LTP is a clearly tagged fallback. If no fresh
-    quote exists, the entry remains missing rather than being backfilled later.
+    Long option entries require a fresh ask with positive displayed ask quantity.
+    LTP is never substituted for an executable entry price.
     """
     metrics = metrics if isinstance(metrics, dict) else {}
     age = _finite_number(metrics.get("quote_age_sec"))
     fresh = age is not None and age <= max_quote_age_sec
     bid, ask, ltp = (_positive(metrics.get(k)) for k in ("bid", "ask", "ltp"))
-    entry_price = ask if fresh and ask is not None else ltp if fresh else None
-    entry_source = "ASK" if entry_price is not None and ask is not None else "LTP" if entry_price is not None else "MISSING"
+    bid_qty = _finite_number(metrics.get("bid_qty"))
+    ask_qty = _finite_number(metrics.get("ask_qty"))
+    executable_ask = fresh and ask is not None and ask_qty is not None and ask_qty > 0
+    entry_price = ask if executable_ask else None
+    entry_source = "ASK" if executable_ask else "MISSING"
     fee = max(0.0, _finite_number(fee_pct) or 0.0)
     slip = max(0.0, _finite_number(slippage_bps_per_side) or 0.0) * 2.0 / 100.0
     return {
@@ -170,6 +173,7 @@ def initial_option_tracking(instrument_key: str, metrics: dict, max_quote_age_se
         "entry_source": entry_source,
         "entry_bid": bid if fresh else None,
         "entry_ask": ask if fresh else None,
+        "entry_ask_qty": int(ask_qty) if executable_ask else None,
         "entry_ltp": ltp if fresh else None,
         "entry_quote_timestamp": metrics.get("quote_timestamp") if fresh else None,
         "last_bid": bid if fresh else None,
@@ -177,7 +181,7 @@ def initial_option_tracking(instrument_key: str, metrics: dict, max_quote_age_se
         "last_ltp": ltp if fresh else None,
         "last_quote_timestamp": metrics.get("quote_timestamp") if fresh else None,
         "last_quote_age_sec": age if fresh else None,
-        "mark_source": "BID" if bid is not None else "LTP" if ltp is not None else None,
+        "mark_source": "BID" if bid is not None and bid_qty is not None and bid_qty > 0 else None,
         "mfe_points": 0.0 if entry_price is not None else None,
         "mae_points": 0.0 if entry_price is not None else None,
         "mfe_pct": 0.0 if entry_price is not None else None,
@@ -214,10 +218,11 @@ def update_option_tracking(state: dict, metrics: dict, max_quote_age_sec: int) -
         # mark/sample state backwards to an older exchange quote.
         return out
     bid, ask, ltp = (_positive(metrics.get(k)) for k in ("bid", "ask", "ltp"))
-    mark = bid if bid is not None else ltp
+    bid_qty = _finite_number(metrics.get("bid_qty"))
+    mark = bid if bid is not None and bid_qty is not None and bid_qty > 0 else None
     if mark is None:
         return out
-    source = "BID" if bid is not None else "LTP"
+    source = "BID"
     points = mark - entry
     pct = points / entry * 100.0
     out["mfe_points"] = max(float(out.get("mfe_points") or 0.0), points)
@@ -228,7 +233,8 @@ def update_option_tracking(state: dict, metrics: dict, max_quote_age_sec: int) -
     out["estimated_net_mfe_pct"] = float(out["mfe_pct"]) - total_cost
     out["estimated_net_mae_pct"] = float(out["mae_pct"]) - total_cost
     out.update({
-        "last_bid": bid, "last_ask": ask, "last_ltp": ltp,
+        "last_bid": bid, "last_bid_qty": int(bid_qty) if bid_qty is not None and bid_qty >= 0 else None,
+        "last_ask": ask, "last_ltp": ltp,
         "last_quote_timestamp": timestamp, "last_quote_age_sec": age,
         "mark_source": source, "quote_samples": int(out.get("quote_samples") or 0) + 1,
         "tracking_status": "TRACKING",

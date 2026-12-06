@@ -82,6 +82,11 @@ def estimate_upstox_nse_option_costs(entry_premium, exit_bid, quantity):
     gst = 0.18 * (brokerage + exchange + ipft)
     total = brokerage + exchange + stt + stamp + sebi + ipft + gst
     return {
+        "fee_schedule_status": "INDICATIVE_IPFT_PAGE_CONFLICT",
+        "fee_schedule_note": (
+            "Upstox's published charges page lists IPFT as ₹0.01/crore in its current table "
+            "but also retains ₹0.50/lakh in a legacy section; confirm against the contract note."
+        ),
         "brokerage_rupees": brokerage,
         "exchange_charges_rupees": exchange,
         "stt_rupees": stt,
@@ -106,9 +111,28 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
     if not state:
         return {"roe_status": "NO_SELECTED_CONTRACT", "moneyness": moneyness}
 
+    actual = _mapping(signal.get("actual_option_costs"))
+    actual_quantity = _number(actual.get("quantity"))
+    lot_size = _number(state.get("lot_size"))
+    quantity = actual_quantity if actual_quantity is not None and actual_quantity > 0 else lot_size
+    if quantity is None or quantity <= 0:
+        return {
+            "roe_status": "COST_DATA_MISSING",
+            "moneyness": moneyness,
+            "reason": "selected contract lot size or actual quantity is unavailable",
+        }
+
     entry = _number(state.get("entry_price"))
-    if entry is None or entry <= 0:
-        return {"roe_status": "NO_FRESH_ENTRY_QUOTE", "moneyness": moneyness}
+    entry_bid = _number(state.get("entry_bid"))
+    entry_ask_qty = _number(state.get("entry_ask_qty"))
+    crossed_entry_book = entry_bid is not None and entry is not None and entry_bid > entry
+    if (entry is None or entry <= 0 or state.get("entry_source") != "ASK"
+            or entry_ask_qty is None or entry_ask_qty < quantity or crossed_entry_book):
+        return {
+            "roe_status": "NO_FRESH_ENTRY_QUOTE",
+            "moneyness": moneyness,
+            "reason": "fresh non-crossed ask depth must cover the full calculated quantity",
+        }
 
     closed_at = _timestamp(signal.get("closed_at"))
     if closed_at is None:
@@ -119,17 +143,25 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
     for quote in quote_rows or []:
         if instrument_key and quote.get("instrument_key") != instrument_key:
             continue
-        stamp = _timestamp(quote.get("quote_received_at") or quote.get("quote_timestamp"))
+        # The order-book receipt time, not a later LTP/stream update, must
+        # prove that this bid was refreshed after the underlying signal closed.
+        stamp = _timestamp(quote.get("book_received_at"))
         if stamp is None or stamp < closed_at:
+            continue
+        received_stamp = _timestamp(quote.get("quote_received_at") or quote.get("quote_timestamp"))
+        if received_stamp is not None and received_stamp < stamp:
             continue
         delay = (stamp - closed_at).total_seconds()
         if delay > max_exit_delay_sec:
             continue
-        # A fresh last-trade timestamp does not guarantee a fresh order book.
-        # Exit marks are executable bid-side marks, so require a fresh book.
         book_age = _number(quote.get("book_quote_age_sec"))
         bid = _number(quote.get("bid"))
-        if book_age is None or book_age < 0 or book_age > 20 or bid is None or bid <= 0:
+        ask = _number(quote.get("ask"))
+        bid_qty = _number(quote.get("bid_qty"))
+        crossed_exit_book = ask is not None and ask > 0 and bid is not None and ask < bid
+        if (book_age is None or book_age < 0 or book_age > 20
+                or bid is None or bid <= 0 or bid_qty is None or bid_qty < quantity
+                or crossed_exit_book):
             continue
         candidates.append((delay, stamp, bid, quote))
     if not candidates:
@@ -144,43 +176,33 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
     gross_per_unit = exit_bid - entry
     gross_roe_pct = gross_per_unit / entry * 100.0
 
-    actual = _mapping(signal.get("actual_option_costs"))
-    actual_quantity = _number(actual.get("quantity"))
-    lot_size = _number(state.get("lot_size"))
-    quantity = actual_quantity if actual_quantity is not None and actual_quantity > 0 else lot_size
+    # A partial reconciliation is not a complete cost total. In particular,
+    # missing exchange/STT/stamp/GST fields must never silently become zero.
+    # The database reconciliation writer stores an explicit total_cost_rupees;
+    # without it, fall back to the transparent Upstox estimate.
     total_actual_cost = _number(actual.get("total_cost_rupees"))
-    if total_actual_cost is None and actual:
-        total_actual_cost = sum(
-            _number(actual.get(key)) or 0.0
-            for key in ("brokerage_rupees", "other_fees_rupees", "slippage_rupees")
-        )
-
-    if quantity is None or quantity <= 0:
-        return {
-            "roe_status": "COST_DATA_MISSING",
-            "moneyness": moneyness,
-            "entry_premium": entry,
-            "exit_bid": exit_bid,
-            "gross_roe_pct": gross_roe_pct,
-            "reason": "selected contract lot size or actual quantity is unavailable",
-        }
 
     if (actual_quantity is not None and actual_quantity > 0
             and total_actual_cost is not None and total_actual_cost >= 0):
         cost_per_unit = total_actual_cost / actual_quantity
-        cost_basis = "ACTUAL_RECONCILED"
+        cost_basis = "BROKER_COSTS_RECONCILED"
         quantity_basis = "ACTUAL_QUANTITY"
+        component_keys = ("brokerage_rupees", "other_fees_rupees", "slippage_rupees")
         cost_breakdown = {
-            "brokerage_rupees": _number(actual.get("brokerage_rupees")),
-            "other_fees_rupees": _number(actual.get("other_fees_rupees")),
-            "slippage_rupees": _number(actual.get("slippage_rupees")),
-            "total_cost_rupees": total_actual_cost,
+            key: _number(actual.get(key)) for key in component_keys
         }
+        cost_breakdown["total_cost_rupees"] = total_actual_cost
+        cost_breakdown_completeness = (
+            "AGGREGATED_OTHER_FEES"
+            if all(value is not None for value in cost_breakdown.values())
+            else "TOTAL_ONLY"
+        )
         quantity = actual_quantity
     else:
         cost_breakdown = estimate_upstox_nse_option_costs(entry, exit_bid, quantity)
         cost_per_unit = cost_breakdown["total_cost_rupees"] / quantity
         cost_basis = "UPSTOX_NSE_ESTIMATE"
+        cost_breakdown_completeness = "ITEMIZED_ESTIMATE"
         quantity_basis = (
             "ACTUAL_QUANTITY" if actual_quantity is not None and actual_quantity > 0
             else "ONE_LOT_ASSUMED"
@@ -192,6 +214,12 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
     net_pnl = net_per_unit * quantity
     return {
         "roe_status": "CALCULATED",
+        "roe_type": (
+            "QUOTE_BASED_WITH_RECONCILED_COSTS"
+            if cost_basis == "BROKER_COSTS_RECONCILED"
+            else "QUOTE_BASED_ESTIMATE"
+        ),
+        "price_basis": "SIGNAL_TIME_ASK_AND_POST_CLOSE_BID_PROXY_NOT_ACTUAL_FILLS",
         "moneyness": moneyness,
         "instrument_key": instrument_key,
         "entry_premium": round(entry, 4),
@@ -203,22 +231,25 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
         "gross_roe_pct": round(gross_roe_pct, 4),
         "cost_per_unit": round(cost_per_unit, 4),
         "cost_basis": cost_basis,
+        "fee_schedule_status": cost_breakdown.get("fee_schedule_status", "BROKER_RECONCILED"),
+        "fee_schedule_note": cost_breakdown.get("fee_schedule_note"),
+        "cost_breakdown_completeness": cost_breakdown_completeness,
         "quantity_basis": quantity_basis,
         "net_pnl_per_unit": round(net_per_unit, 4),
         "net_roe_pct": round(net_roe_pct, 4),
         "quantity": int(quantity),
         "capital_deployed_rupees": round(capital, 2),
         "net_pnl_rupees": round(net_pnl, 2),
-        "brokerage_rupees": round(_number(cost_breakdown.get("brokerage_rupees")) or 0.0, 4),
-        "exchange_charges_rupees": round(_number(cost_breakdown.get("exchange_charges_rupees")) or 0.0, 4),
-        "stt_rupees": round(_number(cost_breakdown.get("stt_rupees")) or 0.0, 4),
-        "stamp_duty_rupees": round(_number(cost_breakdown.get("stamp_duty_rupees")) or 0.0, 4),
-        "sebi_charges_rupees": round(_number(cost_breakdown.get("sebi_charges_rupees")) or 0.0, 4),
-        "ipft_charges_rupees": round(_number(cost_breakdown.get("ipft_charges_rupees")) or 0.0, 6),
-        "gst_rupees": round(_number(cost_breakdown.get("gst_rupees")) or 0.0, 4),
-        "other_fees_rupees": round(_number(cost_breakdown.get("other_fees_rupees")) or 0.0, 4),
-        "slippage_rupees": round(_number(cost_breakdown.get("slippage_rupees")) or 0.0, 4),
-        "total_cost_rupees": round(_number(cost_breakdown.get("total_cost_rupees")) or 0.0, 4),
+        "brokerage_rupees": (round(_number(cost_breakdown.get("brokerage_rupees")), 4) if _number(cost_breakdown.get("brokerage_rupees")) is not None else None),
+        "exchange_charges_rupees": (round(_number(cost_breakdown.get("exchange_charges_rupees")), 4) if _number(cost_breakdown.get("exchange_charges_rupees")) is not None else None),
+        "stt_rupees": (round(_number(cost_breakdown.get("stt_rupees")), 4) if _number(cost_breakdown.get("stt_rupees")) is not None else None),
+        "stamp_duty_rupees": (round(_number(cost_breakdown.get("stamp_duty_rupees")), 4) if _number(cost_breakdown.get("stamp_duty_rupees")) is not None else None),
+        "sebi_charges_rupees": (round(_number(cost_breakdown.get("sebi_charges_rupees")), 4) if _number(cost_breakdown.get("sebi_charges_rupees")) is not None else None),
+        "ipft_charges_rupees": (round(_number(cost_breakdown.get("ipft_charges_rupees")), 6) if _number(cost_breakdown.get("ipft_charges_rupees")) is not None else None),
+        "gst_rupees": (round(_number(cost_breakdown.get("gst_rupees")), 4) if _number(cost_breakdown.get("gst_rupees")) is not None else None),
+        "other_fees_rupees": (round(_number(cost_breakdown.get("other_fees_rupees")), 4) if _number(cost_breakdown.get("other_fees_rupees")) is not None else None),
+        "slippage_rupees": (round(_number(cost_breakdown.get("slippage_rupees")), 4) if _number(cost_breakdown.get("slippage_rupees")) is not None else None),
+        "total_cost_rupees": (round(_number(cost_breakdown.get("total_cost_rupees")), 4) if _number(cost_breakdown.get("total_cost_rupees")) is not None else None),
         "exit_book_age_sec": round(_number(quote.get("book_quote_age_sec")), 3),
     }
 
@@ -260,8 +291,9 @@ def summarize_net_roe(rows):
             if len({row.get("cost_basis") for row in calculated}) > 1
             else next(iter({row.get("cost_basis") for row in calculated}), None)
         ) if calculated else None,
+        "price_basis": "QUOTE_BASED_NOT_REALIZED_FILL_PNL",
         "portfolio_roe_note": (
-            "Capital-turnover-weighted trade ROE, not account-level portfolio ROE; "
+            "Capital-turnover-weighted quote-based trade ROE, not account-level portfolio ROE; "
             "concurrent exposure and account sizing are not modelled."
         ),
     }
