@@ -198,3 +198,23 @@ def test_engine_a_does_not_force_exit_after_replay_max_bars(monkeypatch):
     assert trades[0]["exit_reason"] == "TP2"
     assert trades[0]["bars_held"] > 2
     assert trades[0]["gross_r"] == 1.75
+
+
+
+def test_engine_a_replay_uses_live_1515_session_end():
+    index = pd.date_range("2026-12-01 09:15", periods=75, freq="5min", tz="Asia/Kolkata")
+    frame = pd.DataFrame({
+        "open":[100.0]*75, "high":[100.5]*75,
+        "low":[99.5]*75, "close":[100.0]*75, "volume":[1000.0]*75,
+    }, index=index)
+    signal = SimpleNamespace(
+        side="LONG", atr=1.0, entry=100.0, sl=99.0,
+        tp1=101.5, tp2=102.0,
+    )
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05)
+    trade = replay._simulate_one(
+        signal, frame, 68, info, "A", replay.ReplayConfig(max_bars=2),
+    )
+    assert trade is not None
+    assert trade["exit_reason"] == "EOD"
+    assert trade["exit_bar_ts"] == index[71].isoformat()
