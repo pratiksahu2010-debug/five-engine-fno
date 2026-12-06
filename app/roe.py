@@ -118,13 +118,15 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
         }
 
     entry = _number(state.get("entry_price"))
+    entry_bid = _number(state.get("entry_bid"))
     entry_ask_qty = _number(state.get("entry_ask_qty"))
+    crossed_entry_book = entry_bid is not None and entry is not None and entry_bid > entry
     if (entry is None or entry <= 0 or state.get("entry_source") != "ASK"
-            or entry_ask_qty is None or entry_ask_qty < quantity):
+            or entry_ask_qty is None or entry_ask_qty < quantity or crossed_entry_book):
         return {
             "roe_status": "NO_FRESH_ENTRY_QUOTE",
             "moneyness": moneyness,
-            "reason": "fresh ask depth must cover the full calculated quantity",
+            "reason": "fresh non-crossed ask depth must cover the full calculated quantity",
         }
 
     closed_at = _timestamp(signal.get("closed_at"))
@@ -149,9 +151,12 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
             continue
         book_age = _number(quote.get("book_quote_age_sec"))
         bid = _number(quote.get("bid"))
+        ask = _number(quote.get("ask"))
         bid_qty = _number(quote.get("bid_qty"))
+        crossed_exit_book = ask is not None and ask > 0 and bid is not None and ask < bid
         if (book_age is None or book_age < 0 or book_age > 20
-                or bid is None or bid <= 0 or bid_qty is None or bid_qty < quantity):
+                or bid is None or bid <= 0 or bid_qty is None or bid_qty < quantity
+                or crossed_exit_book):
             continue
         candidates.append((delay, stamp, bid, quote))
     if not candidates:
