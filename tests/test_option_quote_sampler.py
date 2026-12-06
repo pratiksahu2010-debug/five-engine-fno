@@ -124,3 +124,28 @@ def test_sampler_records_book_changes_when_last_trade_time_is_unchanged():
     assert len(store.rows) == 2
     assert store.rows[0]["exchange_trade_timestamp"] == store.rows[1]["exchange_trade_timestamp"]
     assert store.rows[0]["quote_timestamp"] != store.rows[1]["quote_timestamp"]
+
+
+def test_sampler_retries_same_quote_after_storage_failure():
+    stamp = int(datetime(2026, 12, 7, 4, 0, tzinfo=timezone.utc).timestamp() * 1000)
+    quote = {"exchange_ts_ms": stamp, "received_at_ms": stamp, "ltp": 10,
+             "bid": 9.9, "ask": 10.1}
+    class FlakyStore(Store):
+        def __init__(self):
+            super().__init__()
+            self.fail = True
+        def add_option_quote_observations(self, rows):
+            if self.fail:
+                self.fail = False
+                raise RuntimeError("temporary database error")
+            return super().add_option_quote_observations(rows)
+
+    store = FlakyStore()
+    sampler = OptionQuoteSampler(SimpleNamespace(quote=lambda _key: quote), store)
+    now = datetime.fromtimestamp(stamp / 1000, tz=timezone.utc)
+    sampler.sync_open_signals([{
+        "id": 6, "module": "A", "option_tracking": {"instrument_key": "OPTION_KEY"}
+    }], module="A", now=now)
+    assert sampler.sample_once(now=now) == 0
+    assert sampler.sample_once(now=now) == 1
+    assert len(store.rows) == 1
