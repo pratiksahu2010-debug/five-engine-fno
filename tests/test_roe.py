@@ -40,6 +40,7 @@ def quote(key, stamp, bid, age=1):
         "instrument_key": key,
         "quote_timestamp": stamp,
         "quote_received_at": stamp,
+        "book_received_at": stamp,
         "bid": bid,
         "bid_qty": 50,
         "ask": bid + 0.2,
@@ -151,4 +152,19 @@ def test_net_roe_rejects_exit_bid_depth_smaller_than_full_lot():
     shallow = quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)
     shallow["bid_qty"] = 49
     result = calculate_net_option_roe(signal(), [shallow])
+    assert result["roe_status"] == "NO_FRESH_EXIT_BID"
+
+
+def test_net_roe_rejects_post_close_trade_update_with_pre_close_order_book():
+    row = quote("ITM_KEY", "2026-12-01T10:00:01+05:30", 220.0)
+    row["book_received_at"] = "2026-12-01T09:59:59+05:30"
+    row["book_quote_age_sec"] = 1
+    result = calculate_net_option_roe(signal(), [row])
+    assert result["roe_status"] == "NO_FRESH_EXIT_BID"
+
+
+def test_net_roe_requires_an_explicit_order_book_receipt_timestamp():
+    row = quote("ITM_KEY", "2026-12-01T10:00:01+05:30", 220.0)
+    row.pop("book_received_at")
+    result = calculate_net_option_roe(signal(), [row])
     assert result["roe_status"] == "NO_FRESH_EXIT_BID"
