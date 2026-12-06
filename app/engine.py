@@ -725,6 +725,11 @@ class Engine:
                         module_id, symbol, frame, now, diag, open_by_symbol.get(symbol, [])
                     ) or []
                     module_open_rows.extend(active_rows)
+                    # If active-signal state could not be read, fail closed:
+                    # the scanner cannot safely prove that this symbol is free.
+                    if module_id == "A" and not open_rows_loaded:
+                        diag["rejects"]["open_signal_state_unavailable"] += 1
+                        continue
                     if self.scanner_lease.lost:
                         diag["rejects"]["scanner_lease_lost"] += 1
                         break
