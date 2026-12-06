@@ -22,6 +22,11 @@ def _packet(trade_ts_ms, bid, ask):
     level.askQ = 25
     market.vtt = 1000
     market.oi = 5000
+    market.iv = 17.5
+    market.optionGreeks.delta = 0.52
+    market.optionGreeks.gamma = 0.01
+    market.optionGreeks.theta = -3.2
+    market.optionGreeks.vega = 6.4
     return response.SerializeToString()
 
 
@@ -40,6 +45,9 @@ def test_changed_order_book_is_kept_when_last_trade_timestamp_is_same():
     assert second["bid"] == 99.95
     assert second["ask"] == 100.05
     assert second["received_at_ms"] > first["received_at_ms"]
+    assert second["implied_volatility"] == 17.5
+    assert second["delta"] == 0.52
+    assert second["theta"] == -3.2
 
 
 def test_identical_repeated_book_does_not_fake_a_new_update():
