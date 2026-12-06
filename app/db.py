@@ -341,7 +341,18 @@ MIGRATIONS = (
         ALTER TABLE option_quote_observations ADD COLUMN IF NOT EXISTS quote_received_at TIMESTAMPTZ;
         UPDATE option_quote_observations SET quote_received_at = COALESCE(quote_received_at, recorded_at) WHERE quote_received_at IS NULL;
         ALTER TABLE option_quote_observations ALTER COLUMN quote_received_at SET NOT NULL;
-        ALTER TABLE option_quote_observations DROP CONSTRAINT IF EXISTS option_quote_observations_signal_id_instrument_key_quote_timestamp_key;
+        DO $
+        DECLARE old_constraint TEXT;
+        BEGIN
+            SELECT conname INTO old_constraint
+              FROM pg_constraint
+             WHERE conrelid = 'option_quote_observations'::regclass
+               AND contype = 'u'
+               AND pg_get_constraintdef(oid) = 'UNIQUE (signal_id, instrument_key, quote_timestamp)';
+            IF old_constraint IS NOT NULL THEN
+                EXECUTE format('ALTER TABLE option_quote_observations DROP CONSTRAINT %I', old_constraint);
+            END IF;
+        END $;
         CREATE UNIQUE INDEX IF NOT EXISTS uq_option_quote_observation_received ON option_quote_observations (signal_id, instrument_key, quote_received_at);
     """),
     (9, "actor_cqrs_event_store", """
