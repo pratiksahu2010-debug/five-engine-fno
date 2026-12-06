@@ -245,3 +245,19 @@ def test_roe_summary_identifies_quote_based_not_realized_fill_pnl():
     )
     summary = summarize_net_roe([row])
     assert summary["price_basis"] == "QUOTE_BASED_NOT_REALIZED_FILL_PNL"
+
+
+
+def test_net_roe_rejects_quote_from_another_signal_even_when_contract_matches():
+    wrong_signal_quote = quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)
+    wrong_signal_quote["signal_id"] = 999
+    result = calculate_net_option_roe(signal(), [wrong_signal_quote])
+    assert result["roe_status"] == "NO_FRESH_EXIT_BID"
+
+
+def test_net_roe_accepts_matching_signal_and_selected_contract_quote():
+    matching = quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)
+    matching["signal_id"] = 1
+    result = calculate_net_option_roe(signal(), [matching])
+    assert result["roe_status"] == "CALCULATED"
+    assert result["instrument_key"] == "ITM_KEY"
