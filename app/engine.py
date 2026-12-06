@@ -26,6 +26,7 @@ from .config import (
 )
 from .indicators import add_indicators, compute_features
 from .market_stream import UpstoxMarketStream
+from .option_quote_sampler import OptionQuoteSampler
 from .options import (initial_option_tracking, snapshot_metrics, validate_option_liquidity,
                      stream_quote_snapshot, update_option_tracking)
 from .scanner_lease import ScannerLease
@@ -105,6 +106,7 @@ class Engine:
         self.auth_alerted_at = None
         self.paused = False
         self.market_stream = None
+        self.option_quote_sampler = None
         self._stream_keys: list[str] = []
         self._stream_keys_dirty = False
         self._last_outbox_poll_at = None
@@ -136,6 +138,18 @@ class Engine:
                     self.market_stream.set_keys(self._stream_keys)
             except Exception:
                 log.exception("could not start supplementary Upstox V3 feed")
+        if self.market_stream is not None:
+            if self.option_quote_sampler is None:
+                self.option_quote_sampler = OptionQuoteSampler(
+                    self.market_stream, self.store,
+                    interval_sec=getattr(config, "OPTION_QUOTE_SAMPLE_INTERVAL_SEC", 2.0),
+                    post_close_sec=getattr(config, "OPTION_QUOTE_POST_CLOSE_SEC", 900.0),
+                    max_quote_age_sec=config.OPTION_MAX_QUOTE_AGE_SEC,
+                )
+            self.option_quote_sampler.start()
+        elif self.option_quote_sampler is not None:
+            self.option_quote_sampler.stop()
+            self.option_quote_sampler = None
         try:
             self.store.expire_old(now.date())
         except Exception:
@@ -682,6 +696,8 @@ class Engine:
                 except Exception:
                     log.exception("could not batch-load open signals for engine %s", module_id)
                     open_rows = []
+                if self.option_quote_sampler is not None:
+                    self.option_quote_sampler.sync_open_signals(open_rows, module=module_id, now=now)
                 open_by_symbol = {}
                 for open_row in open_rows:
                     open_by_symbol.setdefault(open_row.get("symbol", ""), []).append(open_row)

@@ -1,0 +1,228 @@
+"""Independent, bounded-interval sampler for live Engine A option quotes.
+
+This worker samples the latest Upstox WebSocket cache between five-minute scans.
+It never creates, rejects, or modifies trading signals. Call sync_open_signals()
+from the normal scanner cycle to refresh the set of signals being observed.
+"""
+from __future__ import annotations
+
+import copy
+import logging
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+log = logging.getLogger("engine.option_quote_sampler")
+
+
+class OptionQuoteSampler:
+    def __init__(
+        self,
+        market_stream: Any,
+        store: Any,
+        interval_sec: float = 2.0,
+        post_close_sec: float = 900.0,
+        max_quote_age_sec: float = 20.0,
+    ):
+        self.market_stream = market_stream
+        self.store = store
+        self.interval_sec = max(0.5, float(interval_sec))
+        self.post_close_sec = max(0.0, float(post_close_sec))
+        self.max_quote_age_sec = max(1.0, float(max_quote_age_sec))
+        self._lock = threading.RLock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        # signal_id -> immutable signal metadata + tracked instrument descriptors
+        self._signals: dict[Any, dict[str, Any]] = {}
+        self._last_sample: dict[tuple[Any, str], int] = {}
+        self.samples_written = 0
+        self.sample_errors = 0
+
+    @staticmethod
+    def _tracking(row: dict) -> dict:
+        value = row.get("option_tracking") or {}
+        if isinstance(value, str):
+            import json
+            try:
+                value = json.loads(value)
+            except (TypeError, ValueError):
+                return {}
+        return value if isinstance(value, dict) else {}
+
+    def sync_open_signals(
+        self, rows: list[dict], module: str | None = None, now: datetime | None = None
+    ) -> None:
+        """Refresh open signals; retain disappeared signals for a post-close window."""
+        now = now or datetime.now(timezone.utc)
+        seen = set()
+        with self._lock:
+            for row in rows:
+                signal_id = row.get("id")
+                if signal_id is None:
+                    continue
+                seen.add(signal_id)
+                tracking = self._tracking(row)
+                candidates = {}
+                research = tracking.get("contract_research") or {}
+                if isinstance(research, dict):
+                    for label, state in research.items():
+                        if isinstance(state, dict) and state.get("instrument_key"):
+                            candidates[label] = {
+                                "instrument_key": state["instrument_key"],
+                                "candidate_status": state.get("status", "OBSERVATION_ONLY"),
+                            }
+                if not candidates:
+                    key = tracking.get("instrument_key")
+                    if key:
+                        candidates["PRIMARY"] = {
+                            "instrument_key": key,
+                            "candidate_status": tracking.get("selection_status", "SELECTED"),
+                        }
+                self._signals[signal_id] = {
+                    "signal_id": signal_id,
+                    "module": row.get("module"),
+                    "symbol": row.get("symbol"),
+                    "side": row.get("side"),
+                    "underlying_entry": row.get("entry"),
+                    "candidates": candidates,
+                    "last_seen_open": now,
+                    "closed_at": None,
+                }
+
+            for signal_id, item in list(self._signals.items()):
+                if module is not None and item.get("module") != module:
+                    continue
+                if signal_id not in seen and item["closed_at"] is None:
+                    item["closed_at"] = now
+                closed_at = item.get("closed_at")
+                if closed_at is not None and (now - closed_at).total_seconds() > self.post_close_sec:
+                    self._signals.pop(signal_id, None)
+                    for key in [key for key in self._last_sample if key[0] == signal_id]:
+                        self._last_sample.pop(key, None)
+
+    def sample_once(self, now: datetime | None = None) -> int:
+        """Persist only new exchange-timestamped quotes; return inserted row count."""
+        now = now or datetime.now(timezone.utc)
+        with self._lock:
+            work = [
+                (copy.deepcopy(signal), label, candidate["instrument_key"],
+                 candidate["candidate_status"])
+                for signal in self._signals.values()
+                for label, candidate in signal["candidates"].items()
+            ]
+        observations = []
+        for signal, label, instrument_key, candidate_status in work:
+            try:
+                raw = self.market_stream.quote(instrument_key)
+                if not isinstance(raw, dict):
+                    continue
+                stamp_ms = int(raw.get("exchange_ts_ms") or 0)
+                ltp = float(raw.get("ltp") or 0)
+                if stamp_ms <= 0 or ltp <= 0:
+                    continue
+                age = max(0.0, now.timestamp() - stamp_ms / 1000.0)
+                if age > self.max_quote_age_sec:
+                    continue
+                sample_key = (signal["signal_id"], instrument_key)
+                with self._lock:
+                    if stamp_ms <= self._last_sample.get(sample_key, 0):
+                        continue
+                    self._last_sample[sample_key] = stamp_ms
+                bid = raw.get("bid")
+                ask = raw.get("ask")
+                try:
+                    bid = float(bid) if bid is not None and float(bid) > 0 else None
+                except (TypeError, ValueError):
+                    bid = None
+                try:
+                    ask = float(ask) if ask is not None and float(ask) > 0 else None
+                except (TypeError, ValueError):
+                    ask = None
+                spread_pct = (
+                    (ask - bid) / ((ask + bid) / 2.0) * 100.0
+                    if bid is not None and ask is not None and ask >= bid else None
+                )
+                observations.append({
+                    **{key: signal.get(key) for key in (
+                        "signal_id", "module", "symbol", "side", "underlying_entry"
+                    )},
+                    "moneyness": label,
+                    "candidate_status": candidate_status,
+                    "instrument_key": instrument_key,
+                    "quote_timestamp": datetime.fromtimestamp(
+                        stamp_ms / 1000.0, tz=timezone.utc
+                    ).isoformat(),
+                    "bid": bid,
+                    "ask": ask,
+                    "ltp": ltp,
+                    "bid_qty": raw.get("bid_qty"),
+                    "ask_qty": raw.get("ask_qty"),
+                    "volume": raw.get("volume"),
+                    "open_interest": raw.get("oi"),
+                    "spread_pct": spread_pct,
+                    "quote_age_sec": age,
+                    "implied_volatility": raw.get("implied_volatility"),
+                    "delta": raw.get("delta"),
+                    "gamma": raw.get("gamma"),
+                    "theta": raw.get("theta"),
+                    "vega": raw.get("vega"),
+                })
+            except Exception:
+                log.exception("option quote sampling failed for %s", instrument_key)
+                with self._lock:
+                    self.sample_errors += 1
+
+        if not observations:
+            return 0
+        recorder = getattr(self.store, "add_option_quote_observations", None)
+        if not callable(recorder):
+            log.warning("option quote sampler store does not support quote observations")
+            return 0
+        try:
+            inserted = int(recorder(observations) or 0)
+            with self._lock:
+                self.samples_written += inserted
+            return inserted
+        except Exception:
+            log.exception("could not persist sampled option quotes")
+            with self._lock:
+                self.sample_errors += 1
+            return 0
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            started = time.monotonic()
+            self.sample_once()
+            remaining = max(0.0, self.interval_sec - (time.monotonic() - started))
+            self._stop.wait(remaining)
+
+    def start(self) -> None:
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._stop.clear()
+            self._thread = threading.Thread(
+                target=self._run, name="engine-a-option-quote-sampler", daemon=True
+            )
+            self._thread.start()
+
+    def stop(self, timeout_sec: float = 3.0) -> None:
+        self._stop.set()
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=max(0.0, timeout_sec))
+
+    def diagnostics(self) -> dict:
+        with self._lock:
+            return {
+                "running": bool(self._thread and self._thread.is_alive()),
+                "tracked_signals": len(self._signals),
+                "tracked_contracts": sum(
+                    len(item["candidates"]) for item in self._signals.values()
+                ),
+                "samples_written": self.samples_written,
+                "sample_errors": self.sample_errors,
+                "interval_sec": self.interval_sec,
+                "post_close_sec": self.post_close_sec,
+            }
