@@ -25,9 +25,13 @@ For a long option position:
 
 `Net ROE % = Net P&L ÷ Capital deployed × 100`
 
-Actual reconciled rupee costs and quantity override estimated costs. If actual costs
-are not supplied, the existing estimated round-trip cost percentage is deducted and
-the report labels the trade `ESTIMATED`. It never presents estimated costs as actual.
+Actual reconciled rupee costs and quantity override estimates. A supplied total cost
+is authoritative; if the total is absent, the calculator accepts either the complete
+legacy aggregate (brokerage, other fees and slippage) or a complete itemized fee
+breakdown. Partial or quantity-only cost records are not treated as zero-cost trades;
+the published Upstox/NSE estimate is used instead and labelled `UPSTOX_NSE_ESTIMATE`.
+When only an actual total is supplied, unprovided component rows remain blank rather
+than being displayed as zero.
 
 When quantity is unknown, per-unit net P&L and Net ROE are still reported, but
 rupee P&L and capital deployed are left blank.
