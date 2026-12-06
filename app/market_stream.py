@@ -303,7 +303,9 @@ class UpstoxMarketStream:
     def _consume(self, payload):
         response = pb.FeedResponse()
         response.ParseFromString(payload)
-        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        received_at = datetime.now(timezone.utc)
+        now = received_at.isoformat(timespec="milliseconds")
+        received_at_ms = int(received_at.timestamp() * 1000)
         updates = {}
         for key, feed in response.feeds.items():
             kind = feed.WhichOneof("FeedUnion")
@@ -334,8 +336,10 @@ class UpstoxMarketStream:
                 continue
             quote = {
                 "ltp": ltp,
+                # LTPC.ltt is last-traded time, not a book-update timestamp.
                 "exchange_ts_ms": exchange_ts_ms,
                 "received_at": now,
+                "received_at_ms": received_at_ms,
                 "volume": None,
                 "oi": None,
                 "bid": None,
@@ -367,11 +371,14 @@ class UpstoxMarketStream:
                 previous = self._quotes.get(key)
                 previous_ts = int(previous.get("exchange_ts_ms") or 0) if previous else 0
                 incoming_ts = int(quote.get("exchange_ts_ms") or 0)
-                # Upstox WebSocket delivery can be reordered or duplicated.
-                # Only a strictly newer exchange timestamp refreshes quote
-                # freshness; duplicate ticks must not keep a dead feed alive.
-                if previous_ts > 0 and incoming_ts <= previous_ts:
+                # Reject out-of-order trades, but preserve changed book updates
+                # when LTPC.ltt (last-traded time) has not changed.
+                if previous_ts > 0 and incoming_ts < previous_ts:
                     continue
+                if previous is not None:
+                    market_fields = ("ltp", "bid", "ask", "bid_qty", "ask_qty", "volume", "oi")
+                    if all(previous.get(field) == quote.get(field) for field in market_fields):
+                        continue
                 self._quotes[key] = quote
                 accepted += 1
             self.ticks += accepted
