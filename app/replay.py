@@ -285,7 +285,7 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
         if bar_end.time() >= session_end or (engine_id != "A" and pos == last_pos):
             exit_price = close
             exit_ts = ts
-            exit_reason = "EOD" if bar_end.time() >= config.session_end else "TIME"
+            exit_reason = "EOD" if bar_end.time() >= session_end else "TIME"
             if stage == "OPEN":
                 realized_r = side * (close - entry) / risk
             else:
