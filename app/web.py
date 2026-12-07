@@ -333,6 +333,8 @@ def readiness():
     # It must never report production-ready while delivery is intentionally disabled.
     if config.DRY_RUN:
         return unavailable("dry_run_enabled")
+    if bool(getattr(engine, "paused", False)):
+        return unavailable("scanner_paused")
     if not config.RUN_SCHEDULER:
         return unavailable("scheduler_disabled")
     if not any((config.ENABLE_ENGINE_A, config.ENABLE_HYBRID)):
