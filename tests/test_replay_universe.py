@@ -1,6 +1,9 @@
+import pandas as pd
 import pytest
 
-from scripts.replay_universe import chronological_sessions, _summaries
+from scripts.replay_universe import (
+    chronological_sessions, filter_weekend_sessions, _summaries,
+)
 
 
 def test_chronological_sessions_are_disjoint_and_ordered():
@@ -35,3 +38,42 @@ def test_cost_sensitivity_reduces_each_trade_by_assumed_r_cost():
     assert net["LONG"]["net_r"] == 1.45
     assert gross["SHORT"]["net_r"] == -1.0
     assert net["SHORT"]["net_r"] == -1.05
+
+
+
+def test_weekend_bars_are_excluded_before_session_splitting_by_default():
+    index = pd.DatetimeIndex([
+        "2026-11-06 09:15:00+05:30",  # Friday
+        "2026-11-07 09:15:00+05:30",  # Saturday
+        "2026-11-08 09:15:00+05:30",  # Sunday special-session anomaly
+        "2026-11-09 09:15:00+05:30",  # Monday
+    ])
+    frame = pd.DataFrame({"close": [100.0, 101.0, 102.0, 103.0]}, index=index)
+
+    clean, excluded = filter_weekend_sessions(frame)
+
+    assert excluded == 2
+    assert list(clean["close"]) == [100.0, 103.0]
+    assert all(stamp.dayofweek < 5 for stamp in clean.index)
+
+
+def test_weekend_special_sessions_require_explicit_opt_in():
+    index = pd.DatetimeIndex([
+        "2026-11-08 09:15:00+05:30",
+        "2026-11-09 09:15:00+05:30",
+    ])
+    frame = pd.DataFrame({"close": [100.0, 101.0]}, index=index)
+
+    included, excluded = filter_weekend_sessions(frame, include_weekend_sessions=True)
+
+    assert excluded == 0
+    assert len(included) == 2
+
+
+def test_weekend_filter_rejects_naive_timestamps():
+    frame = pd.DataFrame(
+        {"close": [100.0]},
+        index=pd.DatetimeIndex(["2026-11-08 09:15:00"]),
+    )
+    with pytest.raises(ValueError, match="timezone-aware"):
+        filter_weekend_sessions(frame)
