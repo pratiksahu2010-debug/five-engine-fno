@@ -688,6 +688,11 @@ class Engine:
             log.exception("could not read Telegram outbox")
             return
         for item in pending:
+            # The scanner lease is also the cross-instance outbox delivery lock.
+            # If ownership is lost, stop claiming/sending work immediately.
+            if self.scanner_lease.lost:
+                log.error("scanner lease lost; stopping Telegram outbox delivery")
+                break
             try:
                 ok = bool(self.notify(item["text"], signal_id=item["id"]))
                 self.store.mark_notification(item["id"], ok, None if ok else "Telegram delivery failed")
@@ -883,12 +888,28 @@ class Engine:
 
     def housekeeping(self, now: datetime):
         # Poll the durable outbox at a bounded cadence; scheduler wakes every 2 seconds.
+        # Use the same local lock + PostgreSQL scanner lease as run_boundary so a
+        # rolling deployment cannot have two instances deliver the same pending row.
         poll_interval = 30 if time(9, 0) <= now.time() <= time(16, 0) else 120
         if self._last_outbox_poll_at is not None:
             if now - self._last_outbox_poll_at < timedelta(seconds=poll_interval):
                 return
-        self._last_outbox_poll_at = now
-        self._deliver_pending({"rejects": Counter()})
+        if not self.lock.acquire(blocking=False):
+            return
+        lease_acquired = False
+        try:
+            if not self.scanner_lease.acquire():
+                self.scanner_lease_standby = bool(self.scanner_lease.contended)
+                return
+            lease_acquired = True
+            self.scanner_lease_standby = False
+            self.scanner_lease.start_heartbeat()
+            self._last_outbox_poll_at = now
+            self._deliver_pending({"rejects": Counter()})
+        finally:
+            if lease_acquired:
+                self.scanner_lease.release()
+            self.lock.release()
 
     def heartbeat_text(self, module: str, diag: dict) -> str:
         return (f"<b>{module} scanner</b> · {diag.get('loaded', 0)}/"

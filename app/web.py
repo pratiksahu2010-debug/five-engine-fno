@@ -67,7 +67,7 @@ def _init():
             if config.REQUIRE_PERSISTENT_DB and not config.DATABASE_URL:
                 raise RuntimeError("NEON_DATABASE_URL is required; persistent storage is mandatory")
             phase_started = _time.monotonic()
-            candidate_store = make_store(config.DATABASE_URL)
+            candidate_store = make_store(config.DATABASE_URL, auto_migrate=config.AUTO_MIGRATE_DB)
             log.info("startup phase=database_initialized elapsed_seconds=%.2f", _time.monotonic() - phase_started)
 
             phase_started = _time.monotonic()
@@ -329,6 +329,12 @@ def readiness():
 
     if not _started or engine is None or store is None:
         return unavailable("application_not_initialized")
+    # A dry-run process logs alerts instead of sending them to Telegram.
+    # It must never report production-ready while delivery is intentionally disabled.
+    if config.DRY_RUN:
+        return unavailable("dry_run_enabled")
+    if bool(getattr(engine, "paused", False)):
+        return unavailable("scanner_paused")
     if not config.RUN_SCHEDULER:
         return unavailable("scheduler_disabled")
     if not any((config.ENABLE_ENGINE_A, config.ENABLE_HYBRID)):

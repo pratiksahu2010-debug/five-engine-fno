@@ -142,8 +142,8 @@ def main():
     parser.add_argument("--out-dir", default="engine_a_replay", type=Path)
     parser.add_argument("--timestamp-column", default="timestamp")
     parser.add_argument("--tick", type=float, default=0.05)
-    parser.add_argument("--cost-r", type=float, default=0.05,
-                        help="hypothetical cost sensitivity in R per completed trade")
+    parser.add_argument("--cost-r", type=float, default=0.10,
+                        help="hypothetical cost sensitivity in R per completed trade (default: 0.10)")
     args = parser.parse_args()
     report = run(args.input, args.out_dir, args.timestamp_column, args.tick, args.cost_r)
     print(json.dumps(report, indent=2))

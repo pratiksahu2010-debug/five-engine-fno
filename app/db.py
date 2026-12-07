@@ -887,6 +887,25 @@ class PostgresStore(MemoryStore):
             self._migration_connection = None
             self.pool.putconn(conn, close=discard or bool(conn.closed))
 
+    def verify_schema(self):
+        """Verify the complete application schema without applying any changes."""
+        try:
+            rows = self._run("SELECT version FROM schema_migrations", fetch="all")
+        except Exception as exc:
+            raise RuntimeError(
+                "database schema ledger is unavailable; schema migration is required "
+                "but AUTO_MIGRATE_DB is disabled"
+            ) from exc
+        applied = {int(row[0]) for row in rows}
+        required = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
+        missing = sorted(required - applied)
+        if missing:
+            raise RuntimeError(
+                f"database schema is behind; missing migration versions {missing}; "
+                "review and explicitly approve a one-time migration before enabling AUTO_MIGRATE_DB"
+            )
+        return True
+
     def _init_schema(self):
         self._run(
             """CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -1402,12 +1421,16 @@ class PostgresStore(MemoryStore):
         ]
 
 
-def make_store(dsn: str):
+def make_store(dsn: str, auto_migrate: bool = False):
     if dsn:
         st = None
         try:
             st = PostgresStore(dsn)
-            st.init()
+            if auto_migrate:
+                st.init()
+                log.warning("database migrations were explicitly enabled for startup")
+            else:
+                st.verify_schema()
             log.info("using Postgres")
             return st
         except Exception:
@@ -1418,7 +1441,7 @@ def make_store(dsn: str):
                     st.close()
                 except Exception:
                     log.exception("failed to close Postgres pool after initialization failure")
-            log.exception("Postgres unavailable; refusing volatile fallback because DATABASE_URL is configured")
+            log.exception("Postgres initialization or schema verification failed; refusing volatile fallback because DATABASE_URL is configured")
             raise
     st = MemoryStore()
     log.warning("DATABASE_URL not set / unreachable: using in-memory store (state lost on restart)")

@@ -74,6 +74,11 @@ def fresh_cross(df, side: int, max_age: int = 2) -> bool:
             continue
         before, after = signs[at - 1], signs[at]
         crossed = before <= 0 and after > 0 if side > 0 else before >= 0 and after < 0
-        if crossed and window.index[at].date() == window.index[-1].date():
+        # Both candles around the crossover and the evaluated candle must
+        # belong to the same exchange session. A previous-close to opening-bar
+        # EMA flip is an overnight gap, not a fresh intraday crossover.
+        if (crossed
+                and window.index[at - 1].date() == window.index[at].date()
+                == window.index[-1].date()):
             return True
     return False
