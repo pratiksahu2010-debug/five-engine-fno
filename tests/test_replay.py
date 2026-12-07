@@ -388,5 +388,5 @@ def test_candidate_context_rejects_overnight_boundary_cross():
     context = (dates, signs)
 
     # The first bar of the new session flips sign against the prior close.
-    assert not replay._fresh_cross_candidate(50, -1, context)
+    assert not replay._fresh_cross_candidate(50, -1, signs, dates)
     assert 50 not in replay._candidate_positions(context, len(signs))
