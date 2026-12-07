@@ -254,14 +254,19 @@ def _simulate_one(signal, frame: pd.DataFrame, signal_pos: int,
         # Stop-first resolution is deliberately conservative when OHLC cannot
         # reveal whether a stop or target was touched first within the candle.
         if hit_stop:
-            exit_price = (min(op, stop) if side > 0 else max(op, stop)) if stage == "OPEN" else entry
+            exit_price = (
+                min(op, stop) if side > 0 else max(op, stop)
+            ) if stage == "OPEN" else (
+                min(op, entry) if side > 0 else max(op, entry)
+            )
             exit_ts, exit_reason = ts, "SL" if stage == "OPEN" else "TP1_BE"
             if stage == "TP1":
-                # Match tracker.simulate(): breakeven on the remainder is
-                # credited at entry, even if OHLC cannot reveal gap path.
-                realized_r += 0.5 * r1
+                # Half was booked at TP1; price the remaining half at the
+                # opening gap if it crossed breakeven, otherwise at entry.
+                realized_r = 0.5 * r1 + 0.5 * side * (exit_price - entry) / risk
             else:
-                realized_r = -1.0
+                # A gap through the initial stop is filled at the open.
+                realized_r = side * (exit_price - entry) / risk
             break
 
         if stage == "OPEN" and hit_tp1:
