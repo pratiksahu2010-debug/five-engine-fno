@@ -24,3 +24,18 @@ def test_readiness_rejects_dry_run_mode(monkeypatch):
     response = web.readiness()
     assert response.status_code == 503
     assert b"dry_run_enabled" in response.body
+
+
+
+def test_readiness_rejects_paused_scanner(monkeypatch):
+    import app.web as web
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(web, "_started", True)
+    monkeypatch.setattr(web, "engine", SimpleNamespace(paused=True))
+    monkeypatch.setattr(web, "store", object())
+    monkeypatch.setattr(web.config, "DRY_RUN", False)
+
+    response = web.readiness()
+    assert response.status_code == 503
+    assert b"scanner_paused" in response.body
