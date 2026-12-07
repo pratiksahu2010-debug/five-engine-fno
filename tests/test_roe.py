@@ -322,3 +322,17 @@ def test_explicit_actual_total_with_invalid_component_keeps_component_blank():
     assert row["cost_breakdown_completeness"] == "TOTAL_ONLY"
     assert row["total_cost_rupees"] == 100.0
     assert row["exchange_charges_rupees"] is None
+
+
+
+def test_complete_legacy_actual_cost_aggregate_is_accepted_without_total():
+    row = calculate_net_option_roe(signal(costs={
+        "quantity": 50,
+        "brokerage_rupees": 20,
+        "other_fees_rupees": 30,
+        "slippage_rupees": 5,
+    }), [quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)])
+    assert row["cost_basis"] == "BROKER_COSTS_RECONCILED"
+    assert row["cost_breakdown_completeness"] == "AGGREGATED_OTHER_FEES"
+    assert row["total_cost_rupees"] == 55.0
+    assert row["net_pnl_rupees"] == 945.0
