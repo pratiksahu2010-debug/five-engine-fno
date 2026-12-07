@@ -145,8 +145,10 @@ def calculate_net_option_roe(signal, quote_rows, max_exit_delay_sec=30.0):
         # direct callers cannot accidentally pass another signal's quote tape.
         quote_signal_id = quote.get("signal_id")
         signal_id = signal.get("id")
-        if (signal_id is not None and quote_signal_id is not None
-                and str(quote_signal_id) != str(signal_id)):
+        # A quote without both identifiers cannot be proven to belong to this
+        # exact signal. Fail closed instead of accepting an unscoped quote row.
+        if (signal_id is None or quote_signal_id is None
+                or str(quote_signal_id) != str(signal_id)):
             continue
         if instrument_key and quote.get("instrument_key") != instrument_key:
             continue
