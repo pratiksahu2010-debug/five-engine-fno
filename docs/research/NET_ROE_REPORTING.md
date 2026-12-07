@@ -42,9 +42,12 @@ one lot using the selected contract's lot size. That one-lot case is explicitly 
 ## Costs
 
 - If the signal has a positive actual quantity and an explicit
-  `total_cost_rupees`, that total is used as `BROKER_COSTS_RECONCILED`.
-- If only a total is supplied, the detailed fee fields remain blank and the row is
-  labelled `TOTAL_ONLY`.
+  `total_cost_rupees`, that total is used as `BROKER_COSTS_RECONCILED`. Any
+  missing, negative or malformed component is left blank; the supplied total remains
+  authoritative and is labelled `TOTAL_ONLY` unless a complete breakdown is present.
+- If the total is absent, a complete statutory itemized breakdown is summed. The
+  complete legacy aggregate (brokerage, other fees and slippage) is also accepted.
+  Partial or malformed component sets fall back to the indicative Upstox/NSE estimate.
 - The manual `/actualcost` command accepts brokerage, all non-brokerage charges, and
   slippage. The non-brokerage amount must aggregate exchange charges, STT, stamp duty,
   SEBI, IPFT and GST from the broker contract note. This is an aggregate reconciliation,
