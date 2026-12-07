@@ -149,6 +149,36 @@ class OptionQuoteSampler:
                     item["candidates"] = candidates
                 item["closed_at"] = closed_at
 
+    def sync_recently_closed_signals(
+        self, rows: list[dict], now: datetime | None = None
+    ) -> None:
+        """Restore persisted recent closes after a process restart.
+
+        Open-signal sync alone cannot recover signals that closed while the
+        sampler process was down. The database close timestamp is authoritative.
+        """
+        now = now or datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        else:
+            now = now.astimezone(timezone.utc)
+        for row in rows or []:
+            closed_at = row.get("closed_at")
+            if isinstance(closed_at, str):
+                try:
+                    closed_at = datetime.fromisoformat(closed_at.replace("Z", "+00:00"))
+                except (TypeError, ValueError):
+                    continue
+            if not isinstance(closed_at, datetime):
+                continue
+            if closed_at.tzinfo is None:
+                closed_at = closed_at.replace(tzinfo=timezone.utc)
+            else:
+                closed_at = closed_at.astimezone(timezone.utc)
+            age = (now - closed_at).total_seconds()
+            if 0 <= age <= self.post_close_sec:
+                self.mark_signal_closed(row, closed_at)
+
     def sample_once(self, now: datetime | None = None) -> int:
         """Persist new feed observations with independent trade and book timestamps."""
         now = now or datetime.now(timezone.utc)
