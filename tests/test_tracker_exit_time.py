@@ -110,3 +110,48 @@ def test_tracker_charges_adverse_gap_through_breakeven_after_tp1():
     status, result, _ = simulate_with_exit_time(row, frame, time(15, 15))
     assert status == "TP1_BE"
     assert result == -0.5
+
+
+
+def test_tracker_charges_adverse_short_opening_gap_through_initial_stop():
+    row = _row("2026-12-01 09:15")
+    row.update({"side": "SHORT", "sl": 101.0, "tp1": 99.0, "tp2": 98.0})
+    stamp = pd.Timestamp("2026-12-01 09:20", tz=IST)
+    frame = pd.DataFrame(
+        [{"open": 103.0, "low": 99.5, "high": 104.0, "close": 102.0}],
+        index=[stamp],
+    )
+
+    status, result, _ = simulate_with_exit_time(row, frame, time(15, 15))
+    assert status == "SL"
+    assert result == -3.0
+
+
+def test_tracker_charges_adverse_short_gap_through_breakeven_after_tp1():
+    row = _row("2026-12-01 09:15")
+    row.update({"side": "SHORT", "sl": 101.0, "tp1": 99.0, "tp2": 98.0})
+    index = pd.DatetimeIndex([
+        pd.Timestamp("2026-12-01 09:20", tz=IST),
+        pd.Timestamp("2026-12-01 09:25", tz=IST),
+    ])
+    frame = pd.DataFrame([
+        {"open": 100.0, "low": 98.8, "high": 99.8, "close": 99.2},
+        {"open": 102.0, "low": 99.5, "high": 103.0, "close": 102.0},
+    ], index=index)
+
+    status, result, _ = simulate_with_exit_time(row, frame, time(15, 15))
+    assert status == "TP1_BE"
+    assert result == -0.5
+
+
+def test_same_bar_tp1_and_breakeven_collision_uses_entry_not_pre_tp1_open():
+    row = _row("2026-12-01 09:15")
+    stamp = pd.Timestamp("2026-12-01 09:20", tz=IST)
+    frame = pd.DataFrame(
+        [{"open": 99.5, "low": 99.4, "high": 101.2, "close": 100.2}],
+        index=[stamp],
+    )
+
+    status, result, _ = simulate_with_exit_time(row, frame, time(15, 15))
+    assert status == "TP1_BE"
+    assert result == 0.5
