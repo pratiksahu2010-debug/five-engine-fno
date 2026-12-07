@@ -102,6 +102,53 @@ class OptionQuoteSampler:
                     for key in [key for key in self._last_sample if key[0] == signal_id]:
                         self._last_sample.pop(key, None)
 
+    def mark_signal_closed(self, row: dict, closed_at: datetime) -> None:
+        """Retain one signal's selected contracts using its persisted exit-confirmation time."""
+        signal_id = row.get("id")
+        if signal_id is None or closed_at is None:
+            return
+        tracking = self._tracking(row)
+        candidates = {}
+        research = tracking.get("contract_research") or {}
+        if isinstance(research, dict):
+            for label, state in research.items():
+                if isinstance(state, dict) and state.get("instrument_key"):
+                    candidates[label] = {
+                        "instrument_key": state["instrument_key"],
+                        "candidate_status": state.get("status", "OBSERVATION_ONLY"),
+                    }
+        if not candidates:
+            key = tracking.get("instrument_key")
+            if key:
+                candidates["PRIMARY"] = {
+                    "instrument_key": key,
+                    "candidate_status": tracking.get("selection_status", "SELECTED"),
+                }
+        if not candidates:
+            return
+        with self._lock:
+            item = self._signals.get(signal_id)
+            if item is None:
+                item = {
+                    "signal_id": signal_id,
+                    "module": row.get("module"),
+                    "symbol": row.get("symbol"),
+                    "side": row.get("side"),
+                    "underlying_entry": row.get("entry"),
+                    "candidates": candidates,
+                    "last_seen_open": closed_at,
+                    "closed_at": closed_at,
+                }
+                self._signals[signal_id] = item
+            else:
+                item["module"] = row.get("module", item.get("module"))
+                item["symbol"] = row.get("symbol", item.get("symbol"))
+                item["side"] = row.get("side", item.get("side"))
+                item["underlying_entry"] = row.get("entry", item.get("underlying_entry"))
+                if candidates:
+                    item["candidates"] = candidates
+                item["closed_at"] = closed_at
+
     def sample_once(self, now: datetime | None = None) -> int:
         """Persist new feed observations with independent trade and book timestamps."""
         now = now or datetime.now(timezone.utc)

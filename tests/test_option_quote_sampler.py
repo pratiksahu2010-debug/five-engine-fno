@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from app.option_quote_sampler import OptionQuoteSampler
+from app.db import MemoryStore
 
 
 class Store:
@@ -227,3 +228,107 @@ def test_sampler_accepts_depth_only_when_only_one_executable_side_exists():
         }], module="A", now=now)
         assert sampler.sample_once(now=now) == 1
         assert len(store.rows) == 1
+
+
+
+def test_closed_signal_uses_persisted_exit_confirmation_time_not_sync_time():
+    store = Store()
+    stamp = datetime(2026, 12, 7, 4, 5, tzinfo=timezone.utc)
+    quote_stamp = int((stamp.timestamp() + 2) * 1000)
+    stream = SimpleNamespace(quote=lambda _key: {
+        "exchange_ts_ms": quote_stamp,
+        "received_at_ms": quote_stamp,
+        "book_received_at_ms": quote_stamp,
+        "ltp": 10.0, "bid": 9.9, "ask": 10.1,
+        "bid_qty": 100, "ask_qty": 100,
+    })
+    sampler = OptionQuoteSampler(stream, store, post_close_sec=900)
+    signal = {
+        "id": 88, "module": "A", "symbol": "RELIANCE", "side": "LONG",
+        "entry": 100.0,
+        "option_tracking": {"contract_research": {
+            "ITM": {"instrument_key": "ITM_88", "status": "SELECTED"},
+            "OTM": {"instrument_key": "OTM_88", "status": "OBSERVATION_ONLY"},
+        }},
+    }
+    sampler.sync_open_signals([signal], module="A", now=stamp)
+    # The scanner detects the exit on a later cycle, but supplies the actual
+    # completed-candle confirmation timestamp persisted on the signal.
+    sampler.mark_signal_closed(signal, stamp)
+    assert sampler._signals[88]["closed_at"] == stamp
+    assert sampler.sample_once(now=stamp.replace(second=2)) == 2
+    # A later scanner sync must not replace the actual close-confirmation time.
+    sampler.sync_open_signals([], module="A", now=stamp.replace(minute=7))
+    assert sampler._signals[88]["closed_at"] == stamp
+    assert sampler.diagnostics()["tracked_signals"] == 1
+    assert {row["signal_id"] for row in store.rows} == {88}
+    assert {row["instrument_key"] for row in store.rows} == {"ITM_88", "OTM_88"}
+    assert all(row["book_received_at"] == (stamp.replace(second=2)).isoformat() for row in store.rows)
+
+
+def test_two_signals_on_same_underlying_keep_contract_quotes_isolated():
+    stamp = int(datetime(2026, 12, 7, 4, 0, tzinfo=timezone.utc).timestamp() * 1000)
+    quotes = {
+        "RELIANCE_CALL_1": {"exchange_ts_ms": stamp, "received_at_ms": stamp,
+                            "book_received_at_ms": stamp, "ltp": 10, "bid": 9.9,
+                            "ask": 10.1, "bid_qty": 50, "ask_qty": 50},
+        "RELIANCE_PUT_2": {"exchange_ts_ms": stamp, "received_at_ms": stamp,
+                           "book_received_at_ms": stamp, "ltp": 20, "bid": 19.9,
+                           "ask": 20.1, "bid_qty": 50, "ask_qty": 50},
+    }
+    store = Store()
+    sampler = OptionQuoteSampler(SimpleNamespace(quote=lambda key: quotes.get(key)), store)
+    now = datetime.fromtimestamp(stamp / 1000, tz=timezone.utc)
+    sampler.sync_open_signals([
+        {"id": 101, "module": "A", "symbol": "RELIANCE", "side": "LONG",
+         "option_tracking": {"instrument_key": "RELIANCE_CALL_1"}},
+        {"id": 202, "module": "HYBRID", "symbol": "RELIANCE", "side": "SHORT",
+         "option_tracking": {"instrument_key": "RELIANCE_PUT_2"}},
+    ], now=now)
+    assert sampler.sample_once(now=now) == 2
+    pairs = {(row["signal_id"], row["instrument_key"]) for row in store.rows}
+    assert pairs == {(101, "RELIANCE_CALL_1"), (202, "RELIANCE_PUT_2")}
+
+
+
+def test_duplicate_quote_observation_enriches_missing_order_book_fields():
+    store = MemoryStore()
+    base = {
+        "signal_id": 77, "instrument_key": "OPT_77",
+        "quote_timestamp": "2026-12-07T04:00:00+00:00",
+        "bid": 10.0, "ask": 10.2, "bid_qty": None, "ask_qty": None,
+        "book_received_at": None, "book_quote_age_sec": None,
+    }
+    enriched = base | {
+        "bid_qty": 100, "ask_qty": 120,
+        "book_received_at": "2026-12-07T04:00:00+00:00",
+        "book_quote_age_sec": 0.0,
+    }
+    assert store.add_option_quote_observations([base]) == 1
+    assert store.add_option_quote_observations([enriched]) == 0
+    assert len(store.option_quote_observations) == 1
+    saved = store.option_quote_observations[0]
+    assert saved["book_received_at"] == enriched["book_received_at"]
+    assert saved["bid_qty"] == 100
+    assert saved["ask_qty"] == 120
+
+
+def test_duplicate_quote_observation_never_erases_existing_book_fields():
+    store = MemoryStore()
+    enriched = {
+        "signal_id": 78, "instrument_key": "OPT_78",
+        "quote_timestamp": "2026-12-07T04:00:00+00:00",
+        "bid": 10.0, "ask": 10.2, "bid_qty": 100, "ask_qty": 120,
+        "book_received_at": "2026-12-07T04:00:00+00:00",
+        "book_quote_age_sec": 0.0,
+    }
+    sparse = enriched | {
+        "bid_qty": None, "ask_qty": None,
+        "book_received_at": None, "book_quote_age_sec": None,
+    }
+    store.add_option_quote_observations([enriched])
+    store.add_option_quote_observations([sparse])
+    saved = store.option_quote_observations[0]
+    assert saved["book_received_at"] == enriched["book_received_at"]
+    assert saved["bid_qty"] == 100
+    assert saved["ask_qty"] == 120

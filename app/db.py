@@ -656,6 +656,20 @@ class MemoryStore:
             for item in observations or []:
                 key = (int(item["signal_id"]), item["instrument_key"], str(item["quote_timestamp"]))
                 if key in self.option_quote_observation_keys:
+                    # The 5-minute engine tracker and 2-second book sampler can
+                    # observe the same feed receipt. Enrich the existing row
+                    # with book timestamps/depth instead of letting whichever
+                    # writer wins first determine whether ROE can use it.
+                    for existing in self.option_quote_observations:
+                        existing_key = (
+                            int(existing["signal_id"]), existing["instrument_key"],
+                            str(existing["quote_timestamp"]),
+                        )
+                        if existing_key == key:
+                            for field, value in item.items():
+                                if value is not None:
+                                    existing[field] = value
+                            break
                     continue
                 self.option_quote_observation_keys.add(key)
                 self.option_quote_observations.append(dict(item))
@@ -1254,7 +1268,14 @@ class PostgresStore(MemoryStore):
                     instrument_key,quote_timestamp,quote_received_at,exchange_trade_timestamp,book_received_at,book_quote_age_sec,bid,ask,ltp,bid_qty,ask_qty,volume,open_interest,
                     spread_pct,quote_age_sec,implied_volatility,delta,gamma,theta,vega)
                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                   ON CONFLICT (signal_id,instrument_key,quote_received_at) WHERE quote_received_at IS NOT NULL DO NOTHING
+                   ON CONFLICT (signal_id,instrument_key,quote_received_at) WHERE quote_received_at IS NOT NULL
+                    DO UPDATE SET
+                        book_received_at=COALESCE(EXCLUDED.book_received_at, option_quote_observations.book_received_at),
+                        book_quote_age_sec=COALESCE(EXCLUDED.book_quote_age_sec, option_quote_observations.book_quote_age_sec),
+                        bid=COALESCE(EXCLUDED.bid, option_quote_observations.bid),
+                        ask=COALESCE(EXCLUDED.ask, option_quote_observations.ask),
+                        bid_qty=COALESCE(EXCLUDED.bid_qty, option_quote_observations.bid_qty),
+                        ask_qty=COALESCE(EXCLUDED.ask_qty, option_quote_observations.ask_qty)
                    RETURNING signal_id""",
                 (item["signal_id"],item.get("module"),item.get("symbol"),item.get("side"),
                  item.get("underlying_entry"),item.get("moneyness"),item.get("candidate_status"),

@@ -131,3 +131,81 @@ def test_engine_a_skips_new_signal_while_same_symbol_trade_is_active(monkeypatch
     result = engine.run_boundary(now)
     assert called == []
     assert result["A"]["rejects"]["active_a_trade"] == 1
+
+
+
+def test_sampler_sync_does_not_treat_unloaded_open_symbols_as_closed(monkeypatch):
+    open_row = {
+        "id": 44, "module": "A", "symbol": "RELIANCE", "status": "OPEN",
+        "option_tracking": {"instrument_key": "RELIANCE_OPT"},
+    }
+
+    class OpenStore(FakeStore):
+        def open_signals(self, day, module=None, symbol=None):
+            return [open_row] if module == "A" else []
+
+    class Sampler:
+        def __init__(self):
+            self.calls = []
+        def sync_open_signals(self, rows, module=None, now=None):
+            self.calls.append((list(rows), module))
+
+    sampler = Sampler()
+    engine = engine_module.Engine(SimpleNamespace(), OpenStore(), notify=lambda *a, **k: True)
+    engine.option_quote_sampler = sampler
+    engine.uni = SimpleNamespace(ready=True)
+    engine.scanner_lease = FakeLease()
+    now = datetime.fromisoformat("2026-12-01T10:36:06+05:30")
+    monkeypatch.setattr(engine, "ensure_universe", lambda _now: None)
+    monkeypatch.setattr(engine, "_load_many", lambda _now, _expected: {})
+    monkeypatch.setattr(engine, "_deliver_pending", lambda *args: None)
+    monkeypatch.setattr(engine_module.config, "ENTRY_TRAINING_ENABLED", False)
+    for module_id in engine_module.MODULES:
+        monkeypatch.setitem(engine_module.ENGINE_ENABLED, module_id, module_id == "A")
+
+    engine.run_boundary(now)
+
+    # The DB snapshot is complete, but the prepared market-data set is empty.
+    # That must not cause the still-open signal to disappear from the sampler.
+    assert len(sampler.calls) == 1
+    assert sampler.calls[0][1] == "A"
+    assert [row["id"] for row in sampler.calls[0][0]] == [44]
+
+
+def test_track_open_passes_exact_exit_confirmation_time_to_option_sampler(monkeypatch):
+    exit_time = datetime.fromisoformat("2026-12-01T10:35:00+05:30")
+
+    class Store:
+        def update_excursions(self, *args):
+            return None
+        def update_target_times(self, *args):
+            return None
+        def update_outcome(self, sid, status, r_result, closed_at=None):
+            self.closed = (sid, status, closed_at)
+
+    class Sampler:
+        def __init__(self):
+            self.closed = None
+        def mark_signal_closed(self, row, closed_at):
+            self.closed = (row["id"], closed_at)
+
+    store, sampler = Store(), Sampler()
+    engine = engine_module.Engine(SimpleNamespace(), store, notify=lambda *a, **k: True)
+    engine.option_quote_sampler = sampler
+    row = {
+        "id": 55, "status": "OPEN", "module": "A", "symbol": "RELIANCE",
+        "option_tracking": {"instrument_key": "RELIANCE_OPT"},
+    }
+    monkeypatch.setattr(
+        engine_module, "simulate_with_exit_time",
+        lambda *_args: ("TP2", 2.0, exit_time),
+    )
+    monkeypatch.setattr(engine_module, "measure_excursions", lambda *_args: (1.0, -0.2, 3, None))
+    monkeypatch.setattr(engine_module, "measure_target_times", lambda *_args: (2, 4))
+    active = engine._track_open(
+        "A", "RELIANCE", pd.DataFrame(), exit_time,
+        {"rejects": {}}, rows=[row],
+    )
+    assert active == []
+    assert store.closed == (55, "TP2", exit_time)
+    assert sampler.closed == (55, exit_time)
