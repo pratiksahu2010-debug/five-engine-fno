@@ -320,3 +320,62 @@ def test_replay_prices_gap_through_breakeven_after_tp1_at_open():
     assert trade["exit"] == 98.0
     assert trade["gross_r"] == -0.5
     assert trade["gross_points"] == -0.5
+
+
+
+def test_replay_prices_gap_through_short_initial_stop_at_open():
+    index = pd.date_range("2026-12-01 09:15", periods=3, freq="5min", tz="Asia/Kolkata")
+    frame = pd.DataFrame([
+        {"open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0, "volume": 1000.0},
+        {"open": 103.0, "high": 104.0, "low": 99.5, "close": 102.0, "volume": 1000.0},
+        {"open": 102.0, "high": 103.0, "low": 101.5, "close": 102.5, "volume": 1000.0},
+    ], index=index)
+    signal = SimpleNamespace(
+        side="SHORT", atr=1.0, entry=100.0, sl=101.0, tp1=99.0, tp2=98.0,
+    )
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05)
+
+    trade = replay._simulate_one(signal, frame, 0, info, "A", replay.ReplayConfig())
+    assert trade is not None
+    assert trade["exit_reason"] == "SL"
+    assert trade["exit"] == 103.0
+    assert trade["gross_r"] == -3.0
+
+
+def test_replay_prices_gap_through_short_breakeven_after_tp1_at_open():
+    index = pd.date_range("2026-12-01 09:15", periods=4, freq="5min", tz="Asia/Kolkata")
+    frame = pd.DataFrame([
+        {"open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0, "volume": 1000.0},
+        {"open": 100.0, "high": 99.8, "low": 98.8, "close": 99.2, "volume": 1000.0},
+        {"open": 102.0, "high": 103.0, "low": 99.5, "close": 102.0, "volume": 1000.0},
+        {"open": 102.0, "high": 102.5, "low": 101.5, "close": 102.0, "volume": 1000.0},
+    ], index=index)
+    signal = SimpleNamespace(
+        side="SHORT", atr=1.0, entry=100.0, sl=101.0, tp1=99.0, tp2=98.0,
+    )
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05)
+
+    trade = replay._simulate_one(signal, frame, 0, info, "A", replay.ReplayConfig())
+    assert trade is not None
+    assert trade["exit_reason"] == "TP1_BE"
+    assert trade["exit"] == 102.0
+    assert trade["gross_r"] == -0.5
+
+
+def test_replay_same_bar_tp1_breakeven_collision_uses_entry():
+    index = pd.date_range("2026-12-01 09:15", periods=3, freq="5min", tz="Asia/Kolkata")
+    frame = pd.DataFrame([
+        {"open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0, "volume": 1000.0},
+        {"open": 99.5, "high": 101.2, "low": 99.4, "close": 100.2, "volume": 1000.0},
+        {"open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0, "volume": 1000.0},
+    ], index=index)
+    signal = SimpleNamespace(
+        side="LONG", atr=1.0, entry=100.0, sl=99.0, tp1=101.0, tp2=102.0,
+    )
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05)
+
+    trade = replay._simulate_one(signal, frame, 0, info, "A", replay.ReplayConfig())
+    assert trade is not None
+    assert trade["exit_reason"] == "TP1_BE"
+    assert trade["exit"] == 100.0
+    assert trade["gross_r"] == 0.5
