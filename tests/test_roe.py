@@ -270,3 +270,69 @@ def test_net_roe_rejects_quote_without_signal_id():
     unscoped.pop("signal_id")
     result = calculate_net_option_roe(signal(), [unscoped])
     assert result["roe_status"] == "NO_FRESH_EXIT_BID"
+
+
+
+def test_actual_itemized_costs_are_summed_when_total_is_absent():
+    row = calculate_net_option_roe(signal(costs={
+        "quantity": 50,
+        "brokerage_rupees": 20,
+        "exchange_charges_rupees": 10,
+        "stt_rupees": 15,
+        "stamp_duty_rupees": 3,
+        "sebi_charges_rupees": 1,
+        "ipft_charges_rupees": 0.1,
+        "gst_rupees": 5,
+        "other_fees_rupees": 2,
+        "slippage_rupees": 4,
+    }), [quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)])
+    assert row["cost_basis"] == "BROKER_COSTS_RECONCILED"
+    assert row["cost_breakdown_completeness"] == "ITEMIZED"
+    assert row["total_cost_rupees"] == 60.1
+    assert row["net_pnl_rupees"] == 939.9
+
+
+def test_quantity_only_actual_record_uses_estimate_not_zero_cost():
+    row = calculate_net_option_roe(
+        signal(costs={"quantity": 50}),
+        [quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)],
+    )
+    assert row["cost_basis"] == "UPSTOX_NSE_ESTIMATE"
+    assert row["total_cost_rupees"] > 0
+
+
+def test_partial_itemized_actual_costs_use_estimate():
+    row = calculate_net_option_roe(signal(costs={
+        "quantity": 50,
+        "brokerage_rupees": 20,
+        "exchange_charges_rupees": 10,
+        "stt_rupees": 15,
+    }), [quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)])
+    assert row["cost_basis"] == "UPSTOX_NSE_ESTIMATE"
+    assert row["total_cost_rupees"] > 0
+
+
+def test_explicit_actual_total_with_invalid_component_keeps_component_blank():
+    row = calculate_net_option_roe(signal(costs={
+        "quantity": 50,
+        "total_cost_rupees": 100,
+        "exchange_charges_rupees": -1,
+    }), [quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)])
+    assert row["cost_basis"] == "BROKER_COSTS_RECONCILED"
+    assert row["cost_breakdown_completeness"] == "TOTAL_ONLY"
+    assert row["total_cost_rupees"] == 100.0
+    assert row["exchange_charges_rupees"] is None
+
+
+
+def test_complete_legacy_actual_cost_aggregate_is_accepted_without_total():
+    row = calculate_net_option_roe(signal(costs={
+        "quantity": 50,
+        "brokerage_rupees": 20,
+        "other_fees_rupees": 30,
+        "slippage_rupees": 5,
+    }), [quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)])
+    assert row["cost_basis"] == "BROKER_COSTS_RECONCILED"
+    assert row["cost_breakdown_completeness"] == "AGGREGATED_OTHER_FEES"
+    assert row["total_cost_rupees"] == 55.0
+    assert row["net_pnl_rupees"] == 945.0
