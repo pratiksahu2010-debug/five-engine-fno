@@ -30,6 +30,7 @@ def _signal(module):
 
 def test_same_net_roe_calculation_supports_both_retained_engines():
     quote = {
+        "signal_id": 21,
         "instrument_key": "A_ITM",
         "quote_received_at": "2026-12-01T10:00:01+05:30",
         "quote_timestamp": "2026-12-01T10:00:01+05:30",
