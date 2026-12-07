@@ -41,6 +41,7 @@ def simulate_with_exit_time(row: dict, df: pd.DataFrame, session_end: time, cand
     after = df[df.index > _ts(row["bar_ts"])]
     stage = "OPEN"
     for ts, b in after.iterrows():
+        op = float(b.get("open", b["close"]))
         lo, hi, cl = float(b["low"]), float(b["high"]), float(b["close"])
         bar_close_ts = ts + pd.Timedelta(minutes=candle_min)
         end = bar_close_ts.time()
@@ -49,7 +50,11 @@ def simulate_with_exit_time(row: dict, df: pd.DataFrame, session_end: time, cand
             hit_sl = lo <= sl if s > 0 else hi >= sl
             hit_tp1 = hi >= tp1 if s > 0 else lo <= tp1
             if hit_sl:
-                return "SL", -1.0, exit_confirmation_time
+                # A stop crossed by an opening gap fills at the open, not at
+                # the unavailable stop price. Otherwise the stop level is used.
+                exit_price = min(op, sl) if s > 0 else max(op, sl)
+                realized_r = s * (exit_price - entry) / risk
+                return "SL", realized_r, exit_confirmation_time
             if hit_tp1:
                 # TP1 books half; the remaining half is protected at breakeven.
                 # OHLC cannot reveal the intrabar path, so resolve same-bar
@@ -58,7 +63,11 @@ def simulate_with_exit_time(row: dict, df: pd.DataFrame, session_end: time, cand
                 hit_be = lo <= entry if s > 0 else hi >= entry
                 hit_tp2 = hi >= tp2 if s > 0 else lo <= tp2
                 if hit_be:
-                    return "TP1_BE", 0.5 * r1, exit_confirmation_time
+                    # The remaining half can also suffer an adverse opening
+                    # gap through breakeven after TP1 has booked half.
+                    exit_price = min(op, entry) if s > 0 else max(op, entry)
+                    realized_r = 0.5 * r1 + 0.5 * s * (exit_price - entry) / risk
+                    return "TP1_BE", realized_r, exit_confirmation_time
                 if hit_tp2:
                     return "TP2", 0.5 * r1 + 0.5 * r2, exit_confirmation_time
                 if end >= session_end:
