@@ -20,13 +20,13 @@ All results are **underlying-price R**, not CE/PE option-premium P&L or realized
 
 ## Historical dataset and split
 
-The cleaned historical archive contains 144 underlying symbols and 60 ordinary exchange sessions from 2026-09-07 through 2026-12-04. The replay split is chronological by common exchange session:
+The cleaned historical archive contains 144 underlying symbols and 60 ordinary exchange sessions from 2026-09-07 through 2026-12-04. The replay split is chronological by common exchange session. The all-symbol CLI excludes Saturday and Sunday candles **before replay and before session splitting** by default, and records the number of excluded bars in its JSON report. This prevents the 2026-11-08 Sunday anomaly from shifting the split boundaries. Weekend special sessions can be included only with the explicit `--include-weekend-sessions` flag and should be studied separately.
 
-- Training: first 36 sessions.
-- Validation: next 12 sessions.
-- Unseen: final 12 sessions.
+- Training: first 36 ordinary weekday sessions.
+- Validation: next 12 ordinary weekday sessions.
+- Unseen: final 12 ordinary weekday sessions.
 
-The 2026-11-08 Sunday anomaly is excluded from the cleaned dataset. The archive contains underlying OHLCV only, not index candles or historical CE/PE option candles. The strategy parameters were previously explored during development, so the later splits are chronological out-of-sample checks, not a pristine preregistered experiment.
+The 2026-11-08 Sunday anomaly is excluded from the default cleaned dataset. The archive contains underlying OHLCV only, not index candles or historical CE/PE option candles. The strategy parameters were previously explored during development, so the later splits are chronological out-of-sample checks, not a pristine preregistered experiment.
 
 ## CSV input
 
