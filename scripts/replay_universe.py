@@ -78,7 +78,7 @@ def filter_weekend_sessions(data: pd.DataFrame, include_weekend_sessions: bool =
         raise ValueError("weekend filtering requires timezone-aware timestamps")
     if include_weekend_sessions:
         return data, 0
-    weekday_mask = data.index.tz_convert("Asia/Kolkata").dayofweek < 5
+    weekday_mask = data.index.tz_convert("Asia/Kolkata").day_of_week < 5
     excluded = int((~weekday_mask).sum())
     return data.loc[weekday_mask].copy(), excluded
 
