@@ -586,6 +586,35 @@ class MemoryStore:
                     if r["trade_day"] == day and r["status"] in ("OPEN", "TP1")
                     and (module is None or r["module"] == module) and (symbol is None or r["symbol"] == symbol)]
 
+    def recently_closed_signals(self, day: date, module: Optional[str] = None,
+                                since: Optional[datetime] = None) -> list:
+        """Return closed option-tracked signals still inside the quote post-close window."""
+        now = datetime.now(timezone.utc)
+        since = since or now - timedelta(minutes=15)
+
+        def as_utc(value):
+            if isinstance(value, str):
+                try:
+                    value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                except (TypeError, ValueError):
+                    return None
+            if not isinstance(value, datetime):
+                return None
+            return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+        with self.lock:
+            rows = [
+                dict(row) for row in self.rows
+                if row.get("trade_day") == day
+                and row.get("status") not in ("OPEN", "TP1")
+                and (module is None or row.get("module") == module)
+                and row.get("option_tracking")
+                and (stamp := as_utc(row.get("closed_at"))) is not None
+                and since <= stamp <= now
+            ]
+        rows.sort(key=lambda row: (as_utc(row.get("closed_at")), row.get("id", 0)))
+        return rows
+
     def update_outcome(self, sid: int, status: str, r_result: Optional[float], closed_at: Optional[datetime] = None):
         label = "WIN" if r_result is not None and r_result > 0 else "LOSS" if r_result is not None and r_result < 0 else "BREAKEVEN" if r_result is not None else None
         with self.lock:
@@ -1204,6 +1233,23 @@ class PostgresStore(MemoryStore):
             params.append(symbol)
         sql += " ORDER BY bar_ts, id"
         return [_row_to_dict(r) for r in self._run(sql, params, "all")]
+
+    def recently_closed_signals(self, day: date, module: Optional[str] = None,
+                                since: Optional[datetime] = None) -> list:
+        """Read recent closed signals for post-restart option quote sampling."""
+        now = datetime.now(timezone.utc)
+        since = since or now - timedelta(minutes=15)
+        sql = (
+            f"SELECT {COLS} FROM signals WHERE trade_day=%s "
+            "AND status NOT IN ('OPEN','TP1') AND closed_at >= %s "
+            "AND closed_at <= %s AND option_tracking IS NOT NULL"
+        )
+        params: list = [day, since, now]
+        if module is not None:
+            sql += " AND module=%s"
+            params.append(module)
+        sql += " ORDER BY closed_at, id LIMIT 500"
+        return [_row_to_dict(row) for row in self._run(sql, params, "all")]
 
     def update_outcome(self, sid: int, status: str, r_result: Optional[float], closed_at: Optional[datetime] = None):
         closed = status not in ("OPEN", "TP1")
