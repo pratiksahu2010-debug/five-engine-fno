@@ -177,3 +177,17 @@ def test_a_rejects_short_outside_rvol_quality_band():
     signal, reason = evaluate(info, df, f, Ctx())
     assert signal is None
     assert reason == "short_rvol_0_5_to_1_2"
+
+
+def test_a_rejects_overnight_cross_on_first_bar_of_session():
+    df, f, info = make_case(-1, 0)
+    idx = list(df.index)
+    idx[-1] = pd.Timestamp("2026-11-03 09:15", tz="Asia/Kolkata")
+    df.index = pd.DatetimeIndex(idx)
+    f.bar_ts = df.index[-1]
+    f.bar_end = f.bar_ts + pd.Timedelta(minutes=5)
+
+    # The previous session closed bullish; only the opening candle flips bearish.
+    signal, reason = evaluate(info, df, f, Ctx())
+    assert signal is None
+    assert reason == "fresh_cross_missing"
