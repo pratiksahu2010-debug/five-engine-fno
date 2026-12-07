@@ -191,7 +191,9 @@ class OptionQuoteSampler:
                 def positive_quantity(value):
                     try:
                         number = float(value)
-                        return int(number) if math.isfinite(number) and number >= 1 else None
+                        return int(number) if (
+                            math.isfinite(number) and number >= 1 and number.is_integer()
+                        ) else None
                     except (TypeError, ValueError, OverflowError):
                         return None
 
@@ -200,10 +202,19 @@ class OptionQuoteSampler:
                 bid_qty = positive_quantity(raw.get("bid_qty"))
                 ask_qty = positive_quantity(raw.get("ask_qty"))
                 last_price = positive_price(raw.get("ltp"))
-                # An LTP is a trade observation only when the exchange trade
-                # timestamp exists; socket receipt alone is not a trade time.
-                ltp = last_price if trade_stamp_ms > 0 else None
-                has_fresh_trade = ltp is not None
+                # An LTP is a trade observation only when its exchange
+                # timestamp is itself fresh. A fresh book packet must not make
+                # an old cached LTP look like a current trade.
+                trade_age_sec = (
+                    now.timestamp() - trade_stamp_ms / 1000.0
+                    if trade_stamp_ms > 0 else None
+                )
+                has_fresh_trade = (
+                    last_price is not None
+                    and trade_age_sec is not None
+                    and 0 <= trade_age_sec <= self.max_quote_age_sec
+                )
+                ltp = last_price if has_fresh_trade else None
                 has_executable_book = (
                     book_received_stamp_ms > 0
                     and (
