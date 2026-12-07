@@ -19,7 +19,7 @@ def test_postgres_schema_verification_fails_closed_when_migration_is_missing():
     store._run = lambda _sql, params=None, fetch="none": [
         (version,) for version in sorted(REQUIRED_MIGRATIONS - {11})
     ]
-    with pytest.raises(RuntimeError, match="missing migration versions \[11\]"):
+    with pytest.raises(RuntimeError, match=r"missing migration versions \[11\]"):
         store.verify_schema()
 
 
