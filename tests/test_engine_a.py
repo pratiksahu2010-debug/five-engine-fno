@@ -181,7 +181,9 @@ def test_a_rejects_short_outside_rvol_quality_band():
 
 def test_a_rejects_overnight_cross_on_first_bar_of_session():
     df, f, info = make_case(-1, 0)
-    idx = list(df.index)
+    idx = list(pd.date_range(
+        "2026-11-02 14:45", periods=8, freq="5min", tz="Asia/Kolkata"
+    ))
     idx[-1] = pd.Timestamp("2026-11-03 09:15", tz="Asia/Kolkata")
     df.index = pd.DatetimeIndex(idx)
     f.bar_ts = df.index[-1]
