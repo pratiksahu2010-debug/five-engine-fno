@@ -54,7 +54,7 @@ def test_weekend_bars_are_excluded_before_session_splitting_by_default():
 
     assert excluded == 2
     assert list(clean["close"]) == [100.0, 103.0]
-    assert all(stamp.dayofweek < 5 for stamp in clean.index)
+    assert all(stamp.day_of_week < 5 for stamp in clean.index)
 
 
 def test_weekend_special_sessions_require_explicit_opt_in():
