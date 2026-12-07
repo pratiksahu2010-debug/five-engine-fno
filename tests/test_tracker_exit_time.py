@@ -80,3 +80,33 @@ def test_memory_store_persists_strategy_exit_time_without_replacing_it():
     later = pd.Timestamp("2026-12-01 09:30", tz=IST).to_pydatetime()
     store.update_outcome(7, "SL", -1.0, closed_at=later)
     assert store.rows[0]["closed_at"] == expected
+
+
+
+def test_tracker_charges_adverse_opening_gap_through_initial_stop():
+    row = _row("2026-12-01 09:15")
+    stamp = pd.Timestamp("2026-12-01 09:20", tz=IST)
+    frame = pd.DataFrame(
+        [{"open": 97.0, "low": 96.0, "high": 100.0, "close": 98.0}],
+        index=[stamp],
+    )
+
+    status, result, _ = simulate_with_exit_time(row, frame, time(15, 15))
+    assert status == "SL"
+    assert result == -3.0
+
+
+def test_tracker_charges_adverse_gap_through_breakeven_after_tp1():
+    row = _row("2026-12-01 09:15")
+    index = pd.DatetimeIndex([
+        pd.Timestamp("2026-12-01 09:20", tz=IST),
+        pd.Timestamp("2026-12-01 09:25", tz=IST),
+    ])
+    frame = pd.DataFrame([
+        {"open": 100.0, "low": 100.2, "high": 101.2, "close": 100.8},
+        {"open": 98.0, "low": 97.0, "high": 100.0, "close": 99.0},
+    ], index=index)
+
+    status, result, _ = simulate_with_exit_time(row, frame, time(15, 15))
+    assert status == "TP1_BE"
+    assert result == -0.5
