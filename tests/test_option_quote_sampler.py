@@ -332,3 +332,55 @@ def test_duplicate_quote_observation_never_erases_existing_book_fields():
     assert saved["book_received_at"] == enriched["book_received_at"]
     assert saved["bid_qty"] == 100
     assert saved["ask_qty"] == 120
+
+
+
+def test_sampler_never_labels_untimestamped_ltp_as_a_fresh_trade():
+    stamp = int(datetime(2026, 12, 7, 4, 0, tzinfo=timezone.utc).timestamp() * 1000)
+    quote = {
+        "exchange_ts_ms": 0,
+        "received_at_ms": stamp,
+        "book_received_at_ms": 0,
+        "ltp": 10.0,
+        "bid": None,
+        "ask": None,
+        "bid_qty": None,
+        "ask_qty": None,
+    }
+    store = Store()
+    sampler = OptionQuoteSampler(SimpleNamespace(quote=lambda _key: quote), store)
+    now = datetime.fromtimestamp(stamp / 1000, tz=timezone.utc)
+    sampler.sync_open_signals([{
+        "id": 31, "module": "A",
+        "option_tracking": {"instrument_key": "OPTION_KEY"},
+    }], module="A", now=now)
+
+    assert sampler.sample_once(now=now) == 0
+    assert store.rows == []
+
+
+def test_sampler_rejects_non_finite_depth_but_keeps_valid_trade():
+    stamp = int(datetime(2026, 12, 7, 4, 0, tzinfo=timezone.utc).timestamp() * 1000)
+    quote = {
+        "exchange_ts_ms": stamp,
+        "received_at_ms": stamp,
+        "book_received_at_ms": stamp,
+        "ltp": 10.0,
+        "bid": 9.9,
+        "ask": 10.1,
+        "bid_qty": float("nan"),
+        "ask_qty": float("inf"),
+    }
+    store = Store()
+    sampler = OptionQuoteSampler(SimpleNamespace(quote=lambda _key: quote), store)
+    now = datetime.fromtimestamp(stamp / 1000, tz=timezone.utc)
+    sampler.sync_open_signals([{
+        "id": 32, "module": "A",
+        "option_tracking": {"instrument_key": "OPTION_KEY"},
+    }], module="A", now=now)
+
+    assert sampler.sample_once(now=now) == 1
+    row = store.rows[0]
+    assert row["ltp"] == 10.0
+    assert row["bid_qty"] is None
+    assert row["ask_qty"] is None
