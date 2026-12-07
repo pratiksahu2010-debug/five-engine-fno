@@ -769,6 +769,26 @@ class Engine:
                     self.option_quote_sampler.sync_open_signals(
                         open_rows, module=module_id, now=now
                     )
+                    # Recover signals closed during a process restart so their
+                    # post-close executable option bid can still be sampled.
+                    recent_loader = getattr(self.store, "recently_closed_signals", None)
+                    if callable(recent_loader):
+                        try:
+                            recent_closed = recent_loader(
+                                now.date(), module_id,
+                                since=now - timedelta(
+                                    seconds=self.option_quote_sampler.post_close_sec
+                                ),
+                            )
+                            self.option_quote_sampler.sync_recently_closed_signals(
+                                recent_closed, now=now
+                            )
+                        except Exception:
+                            diag["rejects"]["recent_closed_quote_restore_failed"] += 1
+                            log.exception(
+                                "could not restore recent closed option signals for engine %s",
+                                module_id,
+                            )
                 open_by_symbol = {}
                 for open_row in open_rows:
                     open_by_symbol.setdefault(open_row.get("symbol", ""), []).append(open_row)
