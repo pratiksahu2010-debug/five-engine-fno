@@ -79,7 +79,9 @@ def simulate_with_exit_time(row: dict, df: pd.DataFrame, session_end: time, cand
             hit_be = lo <= entry if s > 0 else hi >= entry
             hit_tp2 = hi >= tp2 if s > 0 else lo <= tp2
             if hit_be:
-                return "TP1_BE", 0.5 * r1, exit_confirmation_time
+                exit_price = min(op, entry) if s > 0 else max(op, entry)
+                realized_r = 0.5 * r1 + 0.5 * s * (exit_price - entry) / risk
+                return "TP1_BE", realized_r, exit_confirmation_time
             if hit_tp2:
                 return "TP2", 0.5 * r1 + 0.5 * r2, exit_confirmation_time
             if end >= session_end:
