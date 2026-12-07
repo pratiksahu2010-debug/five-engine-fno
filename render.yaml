@@ -27,3 +27,5 @@ services:
         value: "1"
       - key: REQUIRE_PERSISTENT_DB
         value: "1"
+      - key: AUTO_MIGRATE_DB
+        value: "0"
