@@ -37,6 +37,7 @@ def signal(closed_at="2026-12-01T10:00:00+05:30", costs=None):
 
 def quote(key, stamp, bid, age=1):
     return {
+        "signal_id": 1,
         "instrument_key": key,
         "quote_timestamp": stamp,
         "quote_received_at": stamp,
@@ -261,3 +262,11 @@ def test_net_roe_accepts_matching_signal_and_selected_contract_quote():
     result = calculate_net_option_roe(signal(), [matching])
     assert result["roe_status"] == "CALCULATED"
     assert result["instrument_key"] == "ITM_KEY"
+
+
+
+def test_net_roe_rejects_quote_without_signal_id():
+    unscoped = quote("ITM_KEY", "2026-12-01T10:00:02+05:30", 220.0)
+    unscoped.pop("signal_id")
+    result = calculate_net_option_roe(signal(), [unscoped])
+    assert result["roe_status"] == "NO_FRESH_EXIT_BID"
