@@ -1,23 +1,32 @@
 # Historical replay guide
 
-The app/replay.py harness supports only the retained Engine A and Hybrid evaluators. It is research-only and does not call Upstox, Neon, Telegram or order APIs.
+The replay harness supports only the retained Engine A and Hybrid evaluators. It is research-only and does not call Upstox, Neon, Telegram or order APIs.
 
-## Baseline assumptions
+## Current replay assumptions
 
-- Completed 5-minute underlying candles; evaluate at close and enter at next bar open.
-- Stop 1.2 × signal-bar ATR; target 1.5R.
-- Maximum holding period 12 bars; entry window 09:20–15:00 IST.
-- No overnight positions.
-- Stop wins if stop and target are both touched in one bar.
-- Adverse gaps through stops fill at the worse opening price.
+- Completed, timezone-aware 5-minute underlying candles; signal evaluation occurs after a candle closes.
+- Engine A and Hybrid use the signal's close-based entry, stop, TP1 and TP2 levels. The following candle onward is used to evaluate exits.
+- Initial stop and targets are built from the signal candle ATR and rounded to the instrument tick.
+- TP1 books half the modeled position; the remaining half moves to breakeven and can exit at TP2 or the session cutoff.
+- If stop and target are both touched in the same OHLC candle, the replay resolves conservatively in favor of the stop. Opening gaps through a stop or breakeven are priced at the opening print.
+- There is no 12-bar maximum holding period. The legacy `max_bars` configuration field is retained for compatibility only and does not force an exit.
+- New signal evaluation is limited to the configured intraday entry window. Open positions are closed at the live tracker cutoff, **15:15 IST**; no overnight positions are carried.
 
-These are gross underlying-price R results, not option-premium P&L. No portfolio concurrency, lot sizing, brokerage, slippage, option spreads or premium movement are modelled.
+The replay's default CLI cost sensitivity is 0.10R per completed trade. This is an illustrative underlying-R deduction, not a measured option spread, broker fee, tax or slippage estimate. Always report sensitivity separately from gross results.
 
-## Historical archive
+## P&L interpretation and limitations
 
-The archived 144-stock data covers 2026-09-05 through 2026-12-04. Five-engine reports under docs/research/ preserve the historical comparison of A, D, G, Morning V1 and Hybrid. D, G and Morning V1 have since been removed from the active bot; their reports are retained for audit only. Current runtime and replay CLI accept only A and HYBRID.
+All results are **underlying-price R**, not CE/PE option-premium P&L or realized account ROE. The dataset does not contain option bid/ask history, option quantities, actual fills or broker charges. It also does not model capital allocation or capital-weighted portfolio drawdown. Trade-sequence drawdown and simultaneous signal counts are descriptive research measures only.
 
-The archive contains stock-underlying OHLCV only, not index candles or historical CE/PE option candles. The ordinary-session research split used 8 warm-up sessions, 34 scored training sessions and 18 untouched validation sessions. The 2026-11-08 Muhurat session was excluded from the ordinary-session baseline.
+## Historical dataset and split
+
+The cleaned historical archive contains 144 underlying symbols and 60 ordinary exchange sessions from 2026-09-07 through 2026-12-04. The replay split is chronological by common exchange session:
+
+- Training: first 36 sessions.
+- Validation: next 12 sessions.
+- Unseen: final 12 sessions.
+
+The 2026-11-08 Sunday anomaly is excluded from the cleaned dataset. The archive contains underlying OHLCV only, not index candles or historical CE/PE option candles. The strategy parameters were previously explored during development, so the later splits are chronological out-of-sample checks, not a pristine preregistered experiment.
 
 ## CSV input
 
@@ -26,13 +35,10 @@ One symbol per CSV with timestamp, open, high, low, close and volume. Timestamps
 ## Run
 
 ~~~bash
-python scripts/replay_csv.py \
-  --csv data/reliance_5m.csv \
-  --symbol RELIANCE \
-  --instrument-key "NSE_EQ|INE002A01018" \
-  --tick 0.05 \
-  --engines A,HYBRID \
-  --trades-out reliance_trades.csv
+python scripts/replay_universe.py \
+  --input data/nse-history.zip \
+  --out-dir research/engine_a_replay \
+  --cost-r 0.10
 ~~~
 
-Valid engine IDs are A and HYBRID. Validate on chronological development, validation and untouched final-test periods. Tune only on development data and validate actual option-premium outcomes/costs before live alerts.
+For cost sensitivity, repeat with `--cost-r 0.05`. Valid engine IDs in the general replay harness are A and HYBRID. Validate on chronological development, validation and unseen periods, and verify actual option-premium outcomes/costs before enabling live alerts.
