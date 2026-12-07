@@ -34,9 +34,10 @@ _ORIGINAL_REPLAY_ENGINES = dict(REPLAY_ENGINES)
 class ReplayConfig:
     stop_atr: float = 1.2
     target_r: float = 1.5
-    # Retained for config compatibility; live engines have no bar-count timeout.
+    # Deprecated compatibility field: live exits are not bar-count limited.
     max_bars: int = 12
-    session_end: time = time(15, 30)
+    # Deprecated compatibility field; the authoritative cutoff is LIVE_SESSION_END.
+    session_end: time = LIVE_SESSION_END
     candle_minutes: int = 5
 
 
@@ -136,7 +137,7 @@ def _fresh_cross_candidate(pos: int, side: int, signs, dates) -> bool:
             continue
         before, after = signs[at - 1], signs[at]
         crossed = (before <= 0 and after > 0) if side > 0 else (before >= 0 and after < 0)
-        if crossed and dates[at] == dates[pos]:
+        if crossed and dates[at - 1] == dates[at] == dates[pos]:
             return True
     return False
 
