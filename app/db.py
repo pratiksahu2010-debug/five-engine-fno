@@ -1441,7 +1441,7 @@ def make_store(dsn: str, auto_migrate: bool = False):
                     st.close()
                 except Exception:
                     log.exception("failed to close Postgres pool after initialization failure")
-            log.exception("Postgres unavailable; refusing volatile fallback because DATABASE_URL is configured")
+            log.exception("Postgres initialization or schema verification failed; refusing volatile fallback because DATABASE_URL is configured")
             raise
     st = MemoryStore()
     log.warning("DATABASE_URL not set / unreachable: using in-memory store (state lost on restart)")
