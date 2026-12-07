@@ -379,3 +379,14 @@ def test_replay_same_bar_tp1_breakeven_collision_uses_entry():
     assert trade["exit_reason"] == "TP1_BE"
     assert trade["exit"] == 100.0
     assert trade["gross_r"] == 0.5
+
+
+def test_candidate_context_rejects_overnight_boundary_cross():
+    dates = np.array(["2026-12-01"] * 50 + ["2026-12-02"] * 5, dtype=object)
+    signs = np.ones(55)
+    signs[50:] = -1
+    context = (dates, signs)
+
+    # The first bar of the new session flips sign against the prior close.
+    assert not replay._fresh_cross_candidate(50, -1, context)
+    assert 50 not in replay._candidate_positions(context, len(signs))
