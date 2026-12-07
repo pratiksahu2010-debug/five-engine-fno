@@ -279,3 +279,44 @@ def test_hybrid_replay_uses_same_1515_cutoff_and_confirmation_time_as_live_track
     assert live_status == "EOD"
     assert trade["gross_r"] == live_r
     assert pd.Timestamp(trade["exit_confirmation_ts"]) == pd.Timestamp(live_exit_at)
+
+
+
+def test_replay_prices_gap_through_initial_stop_at_open():
+    index = pd.date_range("2026-12-01 09:15", periods=3, freq="5min", tz="Asia/Kolkata")
+    frame = pd.DataFrame([
+        {"open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0, "volume": 1000.0},
+        {"open": 97.0, "high": 100.0, "low": 96.0, "close": 98.0, "volume": 1000.0},
+        {"open": 98.0, "high": 99.0, "low": 97.5, "close": 98.5, "volume": 1000.0},
+    ], index=index)
+    signal = SimpleNamespace(
+        side="LONG", atr=1.0, entry=100.0, sl=99.0, tp1=101.0, tp2=102.0,
+    )
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05)
+
+    trade = replay._simulate_one(signal, frame, 0, info, "A", replay.ReplayConfig())
+    assert trade is not None
+    assert trade["exit_reason"] == "SL"
+    assert trade["exit"] == 97.0
+    assert trade["gross_r"] == -3.0
+    assert trade["gross_points"] == -3.0
+
+
+def test_replay_prices_gap_through_breakeven_after_tp1_at_open():
+    index = pd.date_range("2026-12-01 09:15", periods=3, freq="5min", tz="Asia/Kolkata")
+    frame = pd.DataFrame([
+        {"open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0, "volume": 1000.0},
+        {"open": 100.0, "high": 101.2, "low": 100.2, "close": 100.8, "volume": 1000.0},
+        {"open": 98.0, "high": 100.0, "low": 97.0, "close": 99.0, "volume": 1000.0},
+    ], index=index)
+    signal = SimpleNamespace(
+        side="LONG", atr=1.0, entry=100.0, sl=99.0, tp1=101.0, tp2=102.0,
+    )
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "A", tick=0.05)
+
+    trade = replay._simulate_one(signal, frame, 0, info, "A", replay.ReplayConfig())
+    assert trade is not None
+    assert trade["exit_reason"] == "TP1_BE"
+    assert trade["exit"] == 98.0
+    assert trade["gross_r"] == -0.5
+    assert trade["gross_points"] == -0.5
