@@ -329,6 +329,10 @@ def readiness():
 
     if not _started or engine is None or store is None:
         return unavailable("application_not_initialized")
+    # A dry-run process logs alerts instead of sending them to Telegram.
+    # It must never report production-ready while delivery is intentionally disabled.
+    if config.DRY_RUN:
+        return unavailable("dry_run_enabled")
     if not config.RUN_SCHEDULER:
         return unavailable("scheduler_disabled")
     if not any((config.ENABLE_ENGINE_A, config.ENABLE_HYBRID)):
