@@ -33,6 +33,12 @@ The runtime is signal-only: **no order placement, modification, or cancellation 
 - Historical five-engine reports remain available as archived research; their D/G/Morning results do not imply those engines are still part of the runtime.
 - Backtest results are underlying-price gross-R results only; option-premium P&L requires historical option-contract candles and realistic fills/costs.
 
+## Database schema safety
+
+- Startup does not change the Neon schema by default. `AUTO_MIGRATE_DB=0` verifies that migration versions 1–12 are already recorded.
+- If a version is missing or the migration ledger is unavailable, startup fails closed and does not fall back to volatile memory.
+- Only after a database backup and explicit operator approval should `AUTO_MIGRATE_DB=1` be enabled for a controlled migration run. Return it to `0` afterward.
+
 ## Safety and deployment policy
 
 - Never commit API keys, tokens, passwords, or database URLs.
