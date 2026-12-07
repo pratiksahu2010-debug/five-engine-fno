@@ -209,3 +209,73 @@ def test_track_open_passes_exact_exit_confirmation_time_to_option_sampler(monkey
     assert active == []
     assert store.closed == (55, "TP2", exit_time)
     assert sampler.closed == (55, exit_time)
+
+
+class RecordingLease:
+    def __init__(self, acquired=True):
+        self.acquired = acquired
+        self.contended = not acquired
+        self.lost = False
+        self.started = False
+        self.released = False
+
+    def acquire(self):
+        return self.acquired
+
+    def start_heartbeat(self):
+        self.started = True
+
+    def release(self):
+        self.released = True
+
+
+def test_housekeeping_delivers_outbox_only_under_scanner_lease():
+    engine = engine_module.Engine(SimpleNamespace(), FakeStore(), notify=lambda *a, **k: True)
+    lease = RecordingLease(acquired=True)
+    engine.scanner_lease = lease
+    delivered = []
+    engine._deliver_pending = lambda diag: delivered.append(diag)
+    now = datetime.fromisoformat("2026-12-01T10:36:06+05:30")
+
+    engine.housekeeping(now)
+
+    assert len(delivered) == 1
+    assert lease.started
+    assert lease.released
+    assert engine._last_outbox_poll_at == now
+
+
+def test_housekeeping_skips_outbox_when_another_instance_owns_scanner_lease():
+    engine = engine_module.Engine(SimpleNamespace(), FakeStore(), notify=lambda *a, **k: True)
+    lease = RecordingLease(acquired=False)
+    engine.scanner_lease = lease
+    delivered = []
+    engine._deliver_pending = lambda diag: delivered.append(diag)
+    now = datetime.fromisoformat("2026-12-01T10:36:06+05:30")
+
+    engine.housekeeping(now)
+
+    assert delivered == []
+    assert engine._last_outbox_poll_at is None
+    assert engine.scanner_lease_standby
+    assert not lease.started
+    assert not lease.released
+
+
+def test_housekeeping_skips_outbox_when_local_scan_lock_is_busy():
+    engine = engine_module.Engine(SimpleNamespace(), FakeStore(), notify=lambda *a, **k: True)
+    lease = RecordingLease(acquired=True)
+    engine.scanner_lease = lease
+    delivered = []
+    engine._deliver_pending = lambda diag: delivered.append(diag)
+    now = datetime.fromisoformat("2026-12-01T10:36:06+05:30")
+    assert engine.lock.acquire(blocking=False)
+    try:
+        engine.housekeeping(now)
+    finally:
+        engine.lock.release()
+
+    assert delivered == []
+    assert engine._last_outbox_poll_at is None
+    assert not lease.started
+    assert not lease.released
