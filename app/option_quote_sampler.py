@@ -171,29 +171,7 @@ class OptionQuoteSampler:
                 book_received_stamp_ms = int(raw.get("book_received_at_ms") or 0)
                 if book_received_stamp_ms > received_stamp_ms:
                     book_received_stamp_ms = 0
-                try:
-                    ltp_value = float(raw.get("ltp") or 0)
-                    ltp = ltp_value if math.isfinite(ltp_value) and ltp_value > 0 else None
-                except (TypeError, ValueError):
-                    ltp = None
-                try:
-                    bid_value = float(raw.get("bid")) if raw.get("bid") is not None else None
-                    ask_value = float(raw.get("ask")) if raw.get("ask") is not None else None
-                    bid_qty_value = float(raw.get("bid_qty")) if raw.get("bid_qty") is not None else None
-                    ask_qty_value = float(raw.get("ask_qty")) if raw.get("ask_qty") is not None else None
-                except (TypeError, ValueError):
-                    bid_value = ask_value = bid_qty_value = ask_qty_value = None
-                has_executable_book = (
-                    book_received_stamp_ms > 0
-                    and (
-                        (bid_value is not None and bid_value > 0
-                         and bid_qty_value is not None and bid_qty_value > 0)
-                        or
-                        (ask_value is not None and ask_value > 0
-                         and ask_qty_value is not None and ask_qty_value > 0)
-                    )
-                )
-                if received_stamp_ms <= 0 or (ltp is None and not has_executable_book):
+                if received_stamp_ms <= 0:
                     continue
                 age = now.timestamp() - received_stamp_ms / 1000.0
                 # Receipt time measures freshness of the actual feed update.
@@ -202,20 +180,44 @@ class OptionQuoteSampler:
                     continue
                 if trade_stamp_ms > 0 and trade_stamp_ms > received_stamp_ms + 5000:
                     continue
+
+                def positive_price(value):
+                    try:
+                        number = float(value)
+                        return number if math.isfinite(number) and number > 0 else None
+                    except (TypeError, ValueError, OverflowError):
+                        return None
+
+                def positive_quantity(value):
+                    try:
+                        number = float(value)
+                        return int(number) if math.isfinite(number) and number >= 1 else None
+                    except (TypeError, ValueError, OverflowError):
+                        return None
+
+                bid = positive_price(raw.get("bid"))
+                ask = positive_price(raw.get("ask"))
+                bid_qty = positive_quantity(raw.get("bid_qty"))
+                ask_qty = positive_quantity(raw.get("ask_qty"))
+                last_price = positive_price(raw.get("ltp"))
+                # An LTP is a trade observation only when the exchange trade
+                # timestamp exists; socket receipt alone is not a trade time.
+                ltp = last_price if trade_stamp_ms > 0 else None
+                has_fresh_trade = ltp is not None
+                has_executable_book = (
+                    book_received_stamp_ms > 0
+                    and (
+                        (bid is not None and bid_qty is not None)
+                        or (ask is not None and ask_qty is not None)
+                    )
+                )
+                if not has_fresh_trade and not has_executable_book:
+                    continue
+
                 sample_key = (signal["signal_id"], instrument_key)
                 with self._lock:
                     if received_stamp_ms <= self._last_sample.get(sample_key, 0):
                         continue
-                bid = raw.get("bid")
-                ask = raw.get("ask")
-                try:
-                    bid = float(bid) if bid is not None and float(bid) > 0 else None
-                except (TypeError, ValueError):
-                    bid = None
-                try:
-                    ask = float(ask) if ask is not None and float(ask) > 0 else None
-                except (TypeError, ValueError):
-                    ask = None
                 spread_pct = (
                     (ask - bid) / ((ask + bid) / 2.0) * 100.0
                     if bid is not None and ask is not None and ask >= bid else None
@@ -248,8 +250,8 @@ class OptionQuoteSampler:
                     "bid": bid,
                     "ask": ask,
                     "ltp": ltp,
-                    "bid_qty": raw.get("bid_qty"),
-                    "ask_qty": raw.get("ask_qty"),
+                    "bid_qty": bid_qty,
+                    "ask_qty": ask_qty,
                     "volume": raw.get("volume"),
                     "open_interest": raw.get("oi"),
                     "spread_pct": spread_pct,
