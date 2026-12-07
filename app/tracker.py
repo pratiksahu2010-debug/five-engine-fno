@@ -45,6 +45,9 @@ def simulate_with_exit_time(row: dict, df: pd.DataFrame, session_end: time, cand
         lo, hi, cl = float(b["low"]), float(b["high"]), float(b["close"])
         bar_close_ts = ts + pd.Timedelta(minutes=candle_min)
         end = bar_close_ts.time()
+        # Match replay: a candle closing after the session cutoff is not eligible.
+        if end > session_end:
+            break
         exit_confirmation_time = bar_close_ts.to_pydatetime()
         if stage == "OPEN":
             hit_sl = lo <= sl if s > 0 else hi >= sl
@@ -117,6 +120,11 @@ def measure_target_times(
     entry = float(row["entry"])
     sl, tp1, tp2 = float(row["sl"]), float(row["tp1"]), float(row["tp2"])
     after = df[df.index > _ts(row["bar_ts"])]
+    if session_end is not None:
+        after = after.loc[[
+            (bar_ts + pd.Timedelta(minutes=candle_min)).time() <= session_end
+            for bar_ts in after.index
+        ]]
     stage, bars_held = "OPEN", 0
     bars_to_tp1 = bars_to_tp2 = None
     for bar_ts, bar in after.iterrows():
@@ -169,6 +177,11 @@ def measure_excursions(
         return 0.0, 0.0, 0, None
 
     after = df[df.index > _ts(row["bar_ts"])]
+    if session_end is not None:
+        after = after.loc[[
+            (bar_ts + pd.Timedelta(minutes=candle_min)).time() <= session_end
+            for bar_ts in after.index
+        ]]
     if after.empty:
         return 0.0, 0.0, 0, None
 
