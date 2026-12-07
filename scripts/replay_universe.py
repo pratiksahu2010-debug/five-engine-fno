@@ -67,6 +67,22 @@ def _symbol_name(stem: str) -> str:
     return cleaned
 
 
+def filter_weekend_sessions(data: pd.DataFrame, include_weekend_sessions: bool = False) -> tuple[pd.DataFrame, int]:
+    """Exclude Saturday/Sunday bars by default before replay and session splitting.
+
+    The historical research archive intentionally excludes the 2026-11-08
+    Sunday anomaly. Weekend sessions can only be included when explicitly
+    requested for a separately documented special-session study.
+    """
+    if not isinstance(data.index, pd.DatetimeIndex) or data.index.tz is None:
+        raise ValueError("weekend filtering requires timezone-aware timestamps")
+    if include_weekend_sessions:
+        return data, 0
+    weekday_mask = data.index.tz_convert("Asia/Kolkata").dayofweek < 5
+    excluded = int((~weekday_mask).sum())
+    return data.loc[weekday_mask].copy(), excluded
+
+
 def _summaries(trades: list[dict], cost_r: float) -> dict:
     gross = summarize_replay(trades)
     net_trades = [dict(row, gross_r=float(row["gross_r"]) - cost_r) for row in trades]
@@ -81,12 +97,13 @@ def _summaries(trades: list[dict], cost_r: float) -> dict:
 
 
 def run(input_path: Path, out_dir: Path, timestamp_column: str,
-        tick: float, cost_r: float) -> dict:
+        tick: float, cost_r: float, include_weekend_sessions: bool = False) -> dict:
     if tick <= 0 or cost_r < 0:
         raise ValueError("tick must be positive and assumed cost R cannot be negative")
     all_trades = []
     all_sessions = set()
     symbol_count = 0
+    excluded_weekend_bars = 0
     for stem, source_name, raw in _read_sources(input_path):
         symbol = _symbol_name(stem)
         data = pd.read_csv(BytesIO(raw))
@@ -97,6 +114,10 @@ def run(input_path: Path, out_dir: Path, timestamp_column: str,
             raise ValueError(f"{source_name}: timestamps must include timezone (IST preferred)")
         data.index = pd.DatetimeIndex(timestamps)
         data.index.name = "timestamp"
+        data, excluded = filter_weekend_sessions(data, include_weekend_sessions)
+        excluded_weekend_bars += excluded
+        if data.empty:
+            raise ValueError(f"{source_name}: no weekday candles remain after session filtering")
         info = SymbolInfo(symbol=symbol, key=f"HISTORICAL|{symbol}", module="fno", tick=tick)
         trades = replay_symbol(info, data, engine_ids=["A"], config=ReplayConfig())
         all_trades.extend(trades)
@@ -122,6 +143,8 @@ def run(input_path: Path, out_dir: Path, timestamp_column: str,
         "symbols": symbol_count,
         "sessions": len(all_sessions),
         "trade_count": len(all_trades),
+        "weekend_bars_excluded": excluded_weekend_bars,
+        "weekend_sessions_included": bool(include_weekend_sessions),
         "split_method": "chronological by unique exchange session across the supplied universe",
         "cost_assumption_r_per_trade": cost_r,
         "pnl_basis": "underlying-price R only; not CE/PE option premium P&L",
@@ -144,8 +167,11 @@ def main():
     parser.add_argument("--tick", type=float, default=0.05)
     parser.add_argument("--cost-r", type=float, default=0.10,
                         help="hypothetical cost sensitivity in R per completed trade (default: 0.10)")
+    parser.add_argument("--include-weekend-sessions", action="store_true",
+                        help="explicitly include weekend special sessions; excluded by default")
     args = parser.parse_args()
-    report = run(args.input, args.out_dir, args.timestamp_column, args.tick, args.cost_r)
+    report = run(args.input, args.out_dir, args.timestamp_column, args.tick, args.cost_r,
+                 include_weekend_sessions=args.include_weekend_sessions)
     print(json.dumps(report, indent=2))
 
 
