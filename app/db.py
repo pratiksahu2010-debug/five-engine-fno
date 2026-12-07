@@ -591,6 +591,7 @@ class MemoryStore:
         """Return closed option-tracked signals still inside the quote post-close window."""
         now = datetime.now(timezone.utc)
         since = since or now - timedelta(minutes=15)
+        since = since.replace(tzinfo=timezone.utc) if since.tzinfo is None else since.astimezone(timezone.utc)
 
         def as_utc(value):
             if isinstance(value, str):
@@ -1239,6 +1240,7 @@ class PostgresStore(MemoryStore):
         """Read recent closed signals for post-restart option quote sampling."""
         now = datetime.now(timezone.utc)
         since = since or now - timedelta(minutes=15)
+        since = since.replace(tzinfo=timezone.utc) if since.tzinfo is None else since.astimezone(timezone.utc)
         sql = (
             f"SELECT {COLS} FROM signals WHERE trade_day=%s "
             "AND status NOT IN ('OPEN','TP1') AND closed_at >= %s "
