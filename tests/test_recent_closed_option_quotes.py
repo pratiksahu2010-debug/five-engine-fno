@@ -1,7 +1,7 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
-from app.db import MemoryStore
+from app.db import MemoryStore, PostgresStore
 from app.option_quote_sampler import OptionQuoteSampler
 
 
@@ -105,3 +105,31 @@ def test_sampler_does_not_restore_expired_or_future_close_times():
     ]
     sampler.sync_recently_closed_signals(rows, now=now)
     assert sampler.diagnostics()["tracked_signals"] == 0
+
+
+
+def test_postgres_recently_closed_query_is_bounded_by_day_module_and_time():
+    store = PostgresStore.__new__(PostgresStore)
+    calls = []
+
+    def fake_run(sql, params, mode):
+        calls.append((sql, params, mode))
+        return []
+
+    store._run = fake_run
+    day = date(2026, 12, 7)
+    since = datetime(2026, 12, 7, 4, 0, tzinfo=timezone.utc)
+
+    assert store.recently_closed_signals(day, module="A", since=since) == []
+    assert len(calls) == 1
+    sql, params, mode = calls[0]
+    assert "trade_day=%s" in sql
+    assert "status NOT IN ('OPEN','TP1')" in sql
+    assert "closed_at >= %s" in sql
+    assert "closed_at <= %s" in sql
+    assert "option_tracking IS NOT NULL" in sql
+    assert "module=%s" in sql
+    assert params[0] == day
+    assert params[1] == since
+    assert params[-1] == "A"
+    assert mode == "all"
