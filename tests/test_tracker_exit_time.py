@@ -4,7 +4,12 @@ import pandas as pd
 
 from app.config import IST
 from app.db import MemoryStore
-from app.tracker import simulate, simulate_with_exit_time
+from app.tracker import (
+    measure_excursions,
+    measure_target_times,
+    simulate,
+    simulate_with_exit_time,
+)
 
 
 def _row(bar_ts):
@@ -155,3 +160,55 @@ def test_same_bar_tp1_and_breakeven_collision_uses_entry_not_pre_tp1_open():
     status, result, _ = simulate_with_exit_time(row, frame, time(15, 15))
     assert status == "TP1_BE"
     assert result == 0.5
+
+
+
+def test_tracker_ignores_candles_closing_after_session_cutoff():
+    row = _row("2026-12-01 15:05")
+    index = pd.DatetimeIndex([
+        pd.Timestamp("2026-12-01 15:10", tz=IST),
+        pd.Timestamp("2026-12-01 15:15", tz=IST),
+    ])
+    frame = pd.DataFrame([
+        {"open": 100.0, "low": 99.5, "high": 100.5, "close": 100.2},
+        {"open": 100.0, "low": 98.0, "high": 103.0, "close": 101.0},
+    ], index=index)
+
+    status, result, exit_at = simulate_with_exit_time(row, frame, time(15, 15))
+
+    assert status == "EOD"
+    assert abs(result - 0.2) < 1e-9
+    assert exit_at == pd.Timestamp("2026-12-01 15:15", tz=IST).to_pydatetime()
+
+
+def test_target_time_metrics_ignore_candles_closing_after_session_cutoff():
+    row = _row("2026-12-01 15:00")
+    index = pd.DatetimeIndex([
+        pd.Timestamp("2026-12-01 15:05", tz=IST),
+        pd.Timestamp("2026-12-01 15:15", tz=IST),
+    ])
+    frame = pd.DataFrame([
+        {"low": 99.5, "high": 100.5, "close": 100.0},
+        {"low": 98.0, "high": 103.0, "close": 101.0},
+    ], index=index)
+
+    assert measure_target_times(row, frame, time(15, 15)) == (None, None)
+
+
+def test_excursion_metrics_ignore_candles_closing_after_session_cutoff():
+    row = _row("2026-12-01 15:00")
+    index = pd.DatetimeIndex([
+        pd.Timestamp("2026-12-01 15:05", tz=IST),
+        pd.Timestamp("2026-12-01 15:15", tz=IST),
+    ])
+    frame = pd.DataFrame([
+        {"low": 99.5, "high": 100.5, "close": 100.0},
+        {"low": 98.0, "high": 103.0, "close": 101.0},
+    ], index=index)
+
+    mfe, mae, bars, last_bar = measure_excursions(row, frame, time(15, 15))
+
+    assert mfe == 0.5
+    assert mae == 0.5
+    assert bars == 1
+    assert last_bar == pd.Timestamp("2026-12-01 15:05", tz=IST).to_pydatetime()
