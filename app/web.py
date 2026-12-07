@@ -67,7 +67,7 @@ def _init():
             if config.REQUIRE_PERSISTENT_DB and not config.DATABASE_URL:
                 raise RuntimeError("NEON_DATABASE_URL is required; persistent storage is mandatory")
             phase_started = _time.monotonic()
-            candidate_store = make_store(config.DATABASE_URL)
+            candidate_store = make_store(config.DATABASE_URL, auto_migrate=config.AUTO_MIGRATE_DB)
             log.info("startup phase=database_initialized elapsed_seconds=%.2f", _time.monotonic() - phase_started)
 
             phase_started = _time.monotonic()
