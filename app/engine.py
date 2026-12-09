@@ -112,6 +112,9 @@ class Engine:
         self._last_outbox_poll_at = None
         self._prewarmed_day = None
         self._prewarm_retry_at = None
+        self.scheduler_heartbeat_at = None
+        self.scheduler_cycle_in_progress = False
+        self.scheduler_last_exception = ""
 
     def ensure_universe(self, now: datetime):
         today = now.strftime("%Y-%m-%d")
@@ -1098,6 +1101,11 @@ class Engine:
         return {
             "last_cycle_result": self.last_cycle_result,
             "last_cycle_error": self.last_cycle_error,
+            "scheduler": {
+                "heartbeat_at": self.scheduler_heartbeat_at,
+                "cycle_in_progress": bool(self.scheduler_cycle_in_progress),
+                "last_exception": self.scheduler_last_exception or None,
+            },
             "scanner_lease_standby": self.scanner_lease_standby,
             "scanner_lease_lost": self.scanner_lease.lost,
             "engines": self.diag,
