@@ -264,6 +264,8 @@ class Engine:
                 f"intraday_stale_after_retry latest={intraday.index[-1]} "
                 f"expected={expected}"
             )
+        else:
+            state.err = ""
         parts = [part for part in (state.hist, intraday) if part is not None and len(part)]
         if not parts:
             return pd.DataFrame(columns=OHLCV)
