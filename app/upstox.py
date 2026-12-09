@@ -29,6 +29,30 @@ BASE = "https://api.upstox.com"
 MASTER_URL = "https://assets.upstox.com/market-quote/instruments/exchange/{seg}.json.gz"
 OHLCV = ["open", "high", "low", "close", "volume", "oi"]
 
+def _response_diagnostics(payload: dict, http_status: int) -> dict:
+    """Return a bounded, credential-free summary of an Upstox API response."""
+    errors = payload.get("errors") if isinstance(payload, dict) else None
+    codes, messages = [], []
+    if isinstance(errors, list):
+        for item in errors[:3]:
+            if not isinstance(item, dict):
+                continue
+            code = (item.get("errorCode") or item.get("error_code")
+                    or item.get("code"))
+            message = (item.get("message") or item.get("errorMessage")
+                       or item.get("error_message"))
+            if code is not None:
+                codes.append(str(code)[:80])
+            if message is not None:
+                messages.append(str(message)[:160])
+    return {
+        "http_status": int(http_status),
+        "api_status": str(payload.get("status") or "")[:40] if isinstance(payload, dict) else "",
+        "error_codes": codes,
+        "error_messages": messages,
+    }
+
+
 
 class UpstoxError(Exception):
     pass
@@ -351,6 +375,11 @@ class UpstoxClient:
                 break
 
             if r.status_code != 200:
+                try:
+                    error_payload = r.json()
+                except (ValueError, TypeError):
+                    error_payload = {}
+                self._local.last_response_meta = _response_diagnostics(error_payload, r.status_code)
                 with self._state_lock:
                     self.failure_count += 1
                     self.last_error = f"HTTP {r.status_code}"
@@ -370,6 +399,7 @@ class UpstoxClient:
                     continue
                 break
 
+            self._local.last_response_meta = _response_diagnostics(payload, r.status_code)
             with self._state_lock:
                 self.last_success_at = datetime.now(IST).isoformat(timespec="seconds")
                 self.last_error = ""
@@ -433,13 +463,49 @@ class UpstoxClient:
             f"/v3/historical-candle/intraday/{quote(key, safe='')}/minutes/{interval}",
             retries=2,
         )
-        return self._frame((d.get("data") or {}).get("candles") or [])
+        candles = (d.get("data") or {}).get("candles") or []
+        frame = self._frame(candles)
+        meta = getattr(self._local, "last_response_meta", {})
+        if frame.empty:
+            log.warning(
+                "Upstox candle response empty endpoint=intraday instrument_key=%s interval=%s "
+                "http_status=%s api_status=%s error_codes=%s error_messages=%s",
+                key, interval, meta.get("http_status"), meta.get("api_status"),
+                meta.get("error_codes"), meta.get("error_messages"),
+            )
+        elif key == "NSE_FO|58876":
+            log.info(
+                "Upstox candle response endpoint=intraday instrument_key=%s interval=%s "
+                "candle_count=%d first=%s last=%s http_status=%s api_status=%s",
+                key, interval, len(frame), frame.index[0], frame.index[-1],
+                meta.get("http_status"), meta.get("api_status"),
+            )
+        return frame
 
     def historical(self, key: str, from_date, to_date, interval: int = 5) -> pd.DataFrame:
         path = (f"/v3/historical-candle/{quote(key, safe='')}/minutes/{interval}/"
                 f"{to_date:%Y-%m-%d}/{from_date:%Y-%m-%d}")
         d = self._get(path, retries=2)
-        return self._frame((d.get("data") or {}).get("candles") or [])
+        candles = (d.get("data") or {}).get("candles") or []
+        frame = self._frame(candles)
+        meta = getattr(self._local, "last_response_meta", {})
+        if frame.empty:
+            log.warning(
+                "Upstox candle response empty endpoint=historical instrument_key=%s "
+                "interval=%s from_date=%s to_date=%s http_status=%s api_status=%s "
+                "error_codes=%s error_messages=%s",
+                key, interval, from_date, to_date, meta.get("http_status"),
+                meta.get("api_status"), meta.get("error_codes"), meta.get("error_messages"),
+            )
+        elif key == "NSE_FO|58876":
+            log.info(
+                "Upstox candle response endpoint=historical instrument_key=%s interval=%s "
+                "from_date=%s to_date=%s candle_count=%d first=%s last=%s "
+                "http_status=%s api_status=%s",
+                key, interval, from_date, to_date, len(frame), frame.index[0],
+                frame.index[-1], meta.get("http_status"), meta.get("api_status"),
+            )
+        return frame
 
     def ltp(self, keys: list[str]) -> dict:
         """Best-effort LTP lookup; permanently pause it after optional auth failure."""
