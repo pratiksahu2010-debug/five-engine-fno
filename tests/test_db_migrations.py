@@ -3,7 +3,7 @@ import pytest
 from app import db
 
 
-REQUIRED_MIGRATIONS = set(range(1, 13))
+REQUIRED_MIGRATIONS = set(range(1, 14))
 
 
 def test_postgres_schema_verification_accepts_all_known_migrations():
@@ -78,3 +78,11 @@ def test_make_store_migrates_only_when_explicitly_enabled(monkeypatch):
     monkeypatch.setattr(db, "PostgresStore", FakePostgresStore)
     db.make_store("postgresql://test", auto_migrate=True)
     assert calls == ["migrate"]
+
+
+def test_option_quote_migration_drops_legacy_exchange_timestamp_unique_constraint():
+    migration = next(item for item in db.MIGRATIONS if item[0] == 13)
+    sql = migration[2]
+    assert "pg_get_constraintdef" in sql
+    assert "UNIQUE (signal_id, instrument_key, quote_timestamp)" in sql
+    assert "DROP CONSTRAINT" in sql
