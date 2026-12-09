@@ -300,6 +300,14 @@ class Engine:
                     f"historical_today_fallback_error={type(exc).__name__}"
                 )
 
+        if state.info.symbol == "NIFTYFPI":
+            intraday_latest = str(intraday.index[-1]) if not intraday.empty else "none"
+            log.info(
+                "candle freshness diagnostic symbol=%s instrument_key=%s expected=%s "
+                "intraday_latest=%s historical_fallback=%s accepted=%s",
+                state.info.symbol, state.info.key, expected, intraday_latest,
+                historical_fallback_detail or "not_used", intraday_is_fresh,
+            )
         if intraday_is_fresh:
             state.err = ""
         elif intraday.empty:
