@@ -896,11 +896,11 @@ class Engine:
             self._deliver_pending({"rejects": Counter()})
             self.last_cycle_result = {
                 module: {
-                    key: (dict(value) if key == "rejects" else value)
+                    key: (dict(value) if key in ("rejects", "data_rejects", "data_unavailable") else value)
                     for key, value in diag.items()
                     if key in ("scope", "symbols", "loaded", "fresh", "signals",
-                               "rejects", "duration_seconds", "fetch_seconds",
-                               "evaluate_seconds")
+                               "data_rejects", "data_unavailable", "rejects",
+                               "duration_seconds", "fetch_seconds", "evaluate_seconds")
                 }
                 for module, diag in output.items() if isinstance(diag, dict)
             }
