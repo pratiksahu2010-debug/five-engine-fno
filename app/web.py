@@ -24,7 +24,7 @@ from .telegram import send
 from .telegram_polling import TelegramPoller, get_persistent_state
 from .upstox import UpstoxClient
 from .symbols import EXPECTED_UNIVERSE_SIZE
-from .readiness import scanner_coverage
+from .readiness import scanner_coverage_by_engine
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -526,12 +526,16 @@ def readiness():
                         "fresh": fresh,
                     },
                 )
-            coverage = scanner_coverage(EXPECTED_UNIVERSE_SIZE, loaded, fresh)
-            scanner_health["coverage"] = coverage
-            if loaded != EXPECTED_UNIVERSE_SIZE:
-                return unavailable("scanner_data_incomplete", coverage=coverage)
-            if fresh != EXPECTED_UNIVERSE_SIZE:
-                return unavailable("scanner_fresh_data_incomplete", coverage=coverage)
+            coverage_by_engine, coverage_error, failed_engine = scanner_coverage_by_engine(
+                engine_results, EXPECTED_UNIVERSE_SIZE,
+            )
+            scanner_health["coverage"] = coverage_by_engine
+            if coverage_error:
+                return unavailable(
+                    coverage_error,
+                    engine=failed_engine,
+                    coverage=coverage_by_engine,
+                )
 
             try:
                 provider_health = client.diagnostics() if hasattr(client, "diagnostics") else {}
