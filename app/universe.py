@@ -109,6 +109,10 @@ def resolve_nse(rows: Iterable[dict], today: datetime, stock_candidates: list,
             continue
         future = _pick_future(futs, today)
         if future:
+            log.info(
+                "index future resolved: symbol=%s instrument_key=%s expiry=%s",
+                name, future[1], future[0].date(),
+            )
             uni.normal.append(SymbolInfo(
                 name, future[1], "normal", lot=future[2], tick=0.05,
                 is_index=True, expiry=future[0].strftime("%d%b%y").upper(),
