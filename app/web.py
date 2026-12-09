@@ -64,6 +64,9 @@ def _init():
         candidate_scheduler_stop = None
         candidate_poller = None
         try:
+            engine_config_error = config.engine_configuration_error()
+            if engine_config_error:
+                raise RuntimeError(engine_config_error)
             if config.REQUIRE_PERSISTENT_DB and not config.DATABASE_URL:
                 raise RuntimeError("NEON_DATABASE_URL is required; persistent storage is mandatory")
             phase_started = _time.monotonic()
@@ -338,8 +341,9 @@ def readiness():
         return unavailable("scanner_paused")
     if not config.RUN_SCHEDULER:
         return unavailable("scheduler_disabled")
-    if not any((config.ENABLE_ENGINE_A, config.ENABLE_HYBRID)):
-        return unavailable("all_engines_disabled")
+    engine_config_error = config.engine_configuration_error()
+    if engine_config_error:
+        return unavailable(engine_config_error)
     if not config.UPSTOX_TOKEN:
         return unavailable("upstox_token_missing")
     if not config.ADMIN_TOKEN:
@@ -583,7 +587,8 @@ def readiness():
             "last_cycle_result": scanner_health["last_cycle_result"],
             "paused": scanner_health["paused"],
             "standby_during_rolling_deploy": scanner_health["scanner_standby"],
-            "strategy_enabled": any((config.ENABLE_ENGINE_A, config.ENABLE_HYBRID)),
+            "strategy_enabled": not bool(config.engine_configuration_error()),
+            "required_engines_enabled": not bool(config.engine_configuration_error()),
         },
         "upstox": {
             "token_configured": bool(config.UPSTOX_TOKEN),

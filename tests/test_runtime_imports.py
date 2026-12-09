@@ -8,9 +8,9 @@ def test_two_engine_runtime_and_fastapi_app_import():
     assert app is not None
 
 
-def test_retained_engines_are_disabled_by_default_until_validated():
+def test_both_approved_engines_are_enabled_by_default():
     from app.engine import ENGINE_ENABLED
-    assert ENGINE_ENABLED == {"A": False, "HYBRID": False}
+    assert ENGINE_ENABLED == {"A": True, "HYBRID": True}
 
 
 def test_readiness_rejects_dry_run_mode(monkeypatch):
