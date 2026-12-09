@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import threading
+import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
@@ -818,6 +819,106 @@ class PostgresStore(MemoryStore):
         self.pool = psycopg2.pool.ThreadedConnectionPool(
             1, 8, dsn, connect_timeout=10,
         )
+        self.option_quote_storage_verified = False
+
+    def verify_option_quote_storage(self) -> dict:
+        """Insert and read back a quote in a transaction that is always rolled back."""
+        from psycopg2 import sql as pg_sql
+
+        conn = self.pool.getconn()
+        discard = False
+        now = datetime.now(timezone.utc)
+        probe_id = uuid.uuid4().hex
+        symbol = "__OPTION_QUOTE_PROBE_" + probe_id[:16]
+        instrument_key = "PROBE|" + probe_id
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SET LOCAL statement_timeout = 15000")
+                cur.execute("SET LOCAL lock_timeout = 5000")
+                cur.execute("SET LOCAL idle_in_transaction_session_timeout = 30000")
+                values_by_column = {
+                    "module": "A", "symbol": symbol, "side": "LONG",
+                    "bar_ts": now,
+                    "trade_day": now.astimezone(timezone(timedelta(hours=5, minutes=30))).date(),
+                    "entry": 100.0, "sl": 99.0, "tp1": 101.0, "tp2": 102.0,
+                    "score": 0, "trig": "OPTION_QUOTE_STORAGE_PROBE",
+                    "details": json.dumps({}), "cost_r": 0.0,
+                    "option_tracking": json.dumps({}), "actual_option_costs": json.dumps({}),
+                }
+                cur.execute(
+                    """SELECT column_name, is_nullable, column_default,
+                              is_identity, is_generated
+                         FROM information_schema.columns
+                        WHERE table_schema=current_schema() AND table_name='signals'"""
+                )
+                metadata = cur.fetchall()
+                present = {item[0] for item in metadata}
+                for name, value in {
+                    "entry_price": 100.0, "stop_loss": 99.0,
+                    "target1": 101.0, "target2": 102.0,
+                }.items():
+                    if name in present:
+                        values_by_column[name] = value
+                missing_required = [
+                    name for name, nullable, default, identity, generated in metadata
+                    if nullable == "NO" and default is None
+                    and identity != "YES" and generated == "NEVER"
+                    and name not in values_by_column
+                ]
+                if missing_required:
+                    raise RuntimeError(
+                        "signals table has unsupported required legacy columns: "
+                        + ", ".join(sorted(missing_required))
+                    )
+                insert_signal = pg_sql.SQL(
+                    "INSERT INTO signals ({}) VALUES ({}) RETURNING id"
+                ).format(
+                    pg_sql.SQL(", ").join(pg_sql.Identifier(name) for name in values_by_column),
+                    pg_sql.SQL(", ").join(pg_sql.Placeholder() for _ in values_by_column),
+                )
+                cur.execute(insert_signal, tuple(values_by_column.values()))
+                signal_row = cur.fetchone()
+                if not signal_row:
+                    raise RuntimeError("option quote probe could not create its temporary parent row")
+                signal_id = int(signal_row[0])
+                cur.execute(
+                    """INSERT INTO option_quote_observations
+                       (signal_id,moneyness,candidate_status,instrument_key,
+                        quote_timestamp,quote_received_at,exchange_trade_timestamp,
+                        book_received_at,bid,ask,ltp)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    (signal_id, "PROBE", "PROBE", instrument_key,
+                     now, now, now, now, 1.00, 1.01, 1.005),
+                )
+                cur.execute(
+                    """SELECT signal_id,instrument_key,quote_timestamp,
+                              quote_received_at,exchange_trade_timestamp,
+                              book_received_at,bid,ask,ltp
+                         FROM option_quote_observations
+                        WHERE signal_id=%s AND instrument_key=%s AND quote_received_at=%s""",
+                    (signal_id, instrument_key, now),
+                )
+                row = cur.fetchone()
+                if not row:
+                    raise RuntimeError("option quote probe read-back returned no row")
+                if (
+                    int(row[0]) != signal_id or row[1] != instrument_key
+                    or any(value != now for value in row[2:6])
+                    or tuple(float(value) for value in row[6:9]) != (1.0, 1.01, 1.005)
+                ):
+                    raise RuntimeError("option quote probe read-back did not match inserted values")
+            conn.rollback()
+            self.option_quote_storage_verified = True
+            return {"verified": True, "inserted": True, "read_back": True, "rolled_back": True}
+        except Exception:
+            self.option_quote_storage_verified = False
+            try:
+                conn.rollback()
+            except Exception:
+                discard = True
+            raise
+        finally:
+            self.pool.putconn(conn, close=discard or bool(conn.closed))
 
     def _run(self, sql: str, params=None, fetch: str = "none"):
         # During schema initialization, all migration statements share one

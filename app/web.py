@@ -72,6 +72,20 @@ def _init():
                 raise RuntimeError("NEON_DATABASE_URL is required; persistent storage is mandatory")
             phase_started = _time.monotonic()
             candidate_store = make_store(config.DATABASE_URL, auto_migrate=config.AUTO_MIGRATE_DB)
+            if (
+                config.OPTION_PREMIUM_TRACKING
+                and getattr(candidate_store, "kind", "") == "postgres"
+                and callable(getattr(candidate_store, "verify_option_quote_storage", None))
+            ):
+                try:
+                    probe = candidate_store.verify_option_quote_storage()
+                    log.info(
+                        "startup phase=option_quote_storage_probe verified=%s inserted=%s read_back=%s rolled_back=%s",
+                        probe.get("verified"), probe.get("inserted"),
+                        probe.get("read_back"), probe.get("rolled_back"),
+                    )
+                except Exception:
+                    log.exception("startup option quote storage probe failed")
             log.info("startup phase=database_initialized elapsed_seconds=%.2f", _time.monotonic() - phase_started)
 
             phase_started = _time.monotonic()
@@ -418,6 +432,10 @@ def readiness():
         except Exception:
             log.exception("readiness database check failed")
             return unavailable("database_unavailable")
+        if config.OPTION_PREMIUM_TRACKING and not bool(
+            getattr(store, "option_quote_storage_verified", False)
+        ):
+            return unavailable("option_quote_storage_unverified")
 
     market_open = (
         now.weekday() < 5
@@ -653,7 +671,13 @@ def status(request: Request):
         result["market_feed"] = candidate.market_stream.diagnostics()
     result["paused"] = bool(getattr(candidate, "paused", False))
     result["telegram_polling"] = bool(_telegram_poller and _telegram_poller.running)
-    result["database"] = {"kind": store.kind, "persistent": store.kind == "postgres"}
+    result["database"] = {
+        "kind": store.kind,
+        "persistent": store.kind == "postgres",
+        "option_quote_storage_verified": bool(
+            getattr(store, "option_quote_storage_verified", False)
+        ),
+    }
     return jsonable_encoder(result)
 
 
@@ -665,7 +689,15 @@ def diagnostics(request: Request):
         return error
     if not _auth(request):
         return JSONResponse(status_code=401, content={"error": "unauthorized"})
-    return jsonable_encoder(candidate.diag_json())
+    result = candidate.diag_json()
+    result["database"] = {
+        "kind": getattr(store, "kind", "unknown"),
+        "persistent": getattr(store, "kind", "") == "postgres",
+        "option_quote_storage_verified": bool(
+            getattr(store, "option_quote_storage_verified", False)
+        ),
+    }
+    return jsonable_encoder(result)
 
 
 @app.get("/signals")
