@@ -240,8 +240,12 @@ class Engine:
             for future in as_completed(futures):
                 state = futures[future]
                 try:
-                    result[state.info.symbol] = future.result()
-                    state.err = ""
+                    frame = future.result()
+                    result[state.info.symbol] = frame
+                    if frame is not None and not frame.empty:
+                        state.err = ""
+                    elif not state.err:
+                        state.err = "no_candles_returned"
                 except Exception as exc:
                     state.err = f"{type(exc).__name__}: {str(exc)[:120]}"
                     result[state.info.symbol] = None
@@ -732,21 +736,49 @@ class Engine:
             data = self._load_many(now, expected)
             fetch_seconds = round(_time.monotonic() - fetch_started, 3)
             prepared = {}
+            data_rejects = Counter()
+            data_unavailable = {}
             for symbol, frame in data.items():
-                if frame is None or len(frame) < 45:
-                    continue
-                if frame.index[-1] != expected:
-                    continue
-                enriched = add_indicators(frame)
-                features = compute_features(enriched, ENGINE_CFG.candle_min)
-                if features is not None:
-                    prepared[symbol] = (enriched, features)
+                state = self.states.get(symbol)
+                reason = None
+                detail = ""
+                if frame is None:
+                    reason = "data_fetch_error" if state and state.err else "data_unavailable"
+                    detail = (state.err[:160] if state and state.err else "")
+                elif frame.empty:
+                    reason = "no_candles"
+                    detail = (state.err[:160] if state and state.err else "")
+                elif len(frame) < 45:
+                    reason = "insufficient_history"
+                    detail = f"bars={len(frame)} required=45"
+                elif frame.index[-1] != expected:
+                    reason = "latest_bar_mismatch"
+                    detail = f"latest={frame.index[-1]} expected={expected}"
+                else:
+                    try:
+                        enriched = add_indicators(frame)
+                        features = compute_features(enriched, ENGINE_CFG.candle_min)
+                    except Exception as exc:
+                        reason = "indicator_error"
+                        detail = f"{type(exc).__name__}: {str(exc)[:120]}"
+                        log.exception("indicator preparation failed for %s", symbol)
+                    else:
+                        if features is not None:
+                            prepared[symbol] = (enriched, features)
+                        else:
+                            reason = "invalid_features"
+                            detail = "latest 45-bar window failed feature validation"
+                if reason:
+                    data_rejects[reason] += 1
+                    data_unavailable[symbol] = {"reason": reason, "detail": detail}
             for module_id, strategy in MODULES.items():
                 if only and only not in ("all", module_id):
                     continue
                 diag = {
                     "module": module_id, "scope": "full", "at": now.isoformat(),
                     "symbols": len(self.states), "loaded": len(prepared), "fresh": len(prepared),
+                    "data_rejects": dict(data_rejects),
+                    "data_unavailable": dict(data_unavailable),
                     "signals": 0, "rejects": {}, "errors": [], "fetch_seconds": fetch_seconds,
                     "evaluate_seconds": 0.0, "dispatch_seconds": 0.0,
                 }
