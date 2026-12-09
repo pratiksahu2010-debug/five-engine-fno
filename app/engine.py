@@ -1106,6 +1106,11 @@ class Engine:
                 "cycle_in_progress": bool(self.scheduler_cycle_in_progress),
                 "last_exception": self.scheduler_last_exception or None,
             },
+            "scheduler": {
+                "heartbeat_at": self.scheduler_heartbeat_at,
+                "cycle_in_progress": bool(self.scheduler_cycle_in_progress),
+                "last_exception": self.scheduler_last_exception or None,
+            },
             "scanner_lease_standby": self.scanner_lease_standby,
             "scanner_lease_lost": self.scanner_lease.lost,
             "engines": self.diag,
