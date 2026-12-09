@@ -212,6 +212,14 @@ class UpstoxMarketStream:
         }
 
     @staticmethod
+    def _safe_error_summary(exc, status):
+        """Summarize a feed error without exposing a one-time authorized URI."""
+        summary = type(exc).__name__
+        if status is not None:
+            summary += f" (HTTP {status})"
+        return summary
+
+    @staticmethod
     def _retry_delay(status, fallback):
         """Avoid hammering Upstox when it rejects a WebSocket handshake."""
         if status in (401, 403):
@@ -272,7 +280,9 @@ class UpstoxMarketStream:
                 handshake_meta = self._handshake_metadata(exc)
                 with self._lock:
                     self.connected = False
-                    self.last_error = f"{type(exc).__name__}: {str(exc)[:180]}"
+                    # Exception strings can contain the one-time authorized
+                    # WebSocket URI and its query code. Store only safe metadata.
+                    self.last_error = self._safe_error_summary(exc, status)
                     self.last_handshake_status = status
                     self.last_handshake_request_id = handshake_meta["request_id"]
                     self.last_handshake_server = handshake_meta["server"]

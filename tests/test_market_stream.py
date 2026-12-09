@@ -158,3 +158,14 @@ def test_depth_only_update_preserves_last_trade_fields_but_refreshes_book():
     assert second["bid"] == 99.95
     assert second["ask"] == 100.05
     assert second["book_received_at_ms"] > first["book_received_at_ms"]
+
+
+def test_handshake_error_summary_never_exposes_authorized_feed_url():
+    stream = UpstoxMarketStream(Client())
+    exc = RuntimeError("wss://feed.example/socket?code=ONE_TIME_SECRET")
+
+    safe_error = UpstoxMarketStream._safe_error_summary(exc, 403)
+
+    assert "ONE_TIME_SECRET" not in safe_error
+    assert "wss://" not in safe_error
+    assert safe_error == "RuntimeError (HTTP 403)"
