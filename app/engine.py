@@ -221,6 +221,36 @@ class Engine:
         if getattr(self.client, "auth_failed", False):
             raise RuntimeError("Upstox authentication failed")
         intraday = self.client.intraday(state.info.key, interval=ENGINE_CFG.candle_min)
+        # The intraday endpoint can briefly return an older snapshot for an
+        # otherwise valid instrument. Retry only that symbol, and only when
+        # the completed candle expected for this scan is absent. This does not
+        # relax freshness: stale data remains rejected after the bounded retry.
+        retry_passes = max(0, int(ENGINE_CFG.retry_passes))
+        for retry_index in range(retry_passes):
+            eligible = (
+                intraday[intraday.index <= expected]
+                if intraday is not None and not intraday.empty
+                else None
+            )
+            if eligible is not None and not eligible.empty and eligible.index[-1] == expected:
+                break
+            _time.sleep(0.15)
+            try:
+                retried = self.client.intraday(
+                    state.info.key, interval=ENGINE_CFG.candle_min,
+                )
+            except Exception as exc:
+                log.warning(
+                    "intraday stale-data retry failed for %s (%d/%d): %s",
+                    state.info.symbol, retry_index + 1, retry_passes,
+                    type(exc).__name__,
+                )
+                break
+            if retried is not None and not retried.empty:
+                if intraday is None or intraday.empty or retried.index.max() > intraday.index.max():
+                    intraday = retried
+            elif intraday is None:
+                intraday = retried
         if intraday is None or intraday.empty:
             return state.hist if state.hist is not None else pd.DataFrame(columns=OHLCV)
         intraday = intraday[OHLCV]
