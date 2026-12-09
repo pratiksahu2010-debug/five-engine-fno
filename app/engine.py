@@ -968,7 +968,7 @@ class Engine:
             }
             total_expected = len(self.states)
             fresh = len(prepared)
-            if total_expected and fresh >= max(1, int(total_expected * 0.90)):
+            if total_expected and fresh == total_expected:
                 self.last_successful_cycle_at = datetime.now(IST).isoformat(timespec="seconds")
                 self.last_cycle_error = ""
             else:
