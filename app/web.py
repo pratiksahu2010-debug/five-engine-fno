@@ -1,7 +1,7 @@
-"""FastAPI application for the Five Engine NSE F&O signal bot.
+"""FastAPI application for the two-engine NSE F&O signal bot.
 
 Exactly one Gunicorn/Uvicorn worker is required because the scanner is in-process.
-The five independent signal engines are dispatched by app.engine; this module hosts the application.
+The two approved signal engines (A and HYBRID) are dispatched by app.engine; this module hosts the application.
 """
 import hmac
 import logging
@@ -307,7 +307,7 @@ async def lifespan(_app: FastAPI):
             log.exception("database pool shutdown failed")
 
 
-app = FastAPI(title="Five Engine NSE F&O Signal Bot", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Two-Engine NSE F&O Signal Bot", version="1.0.0", lifespan=lifespan)
 
 
 @app.head("/")
@@ -419,7 +419,7 @@ def readiness():
     # at 15:00:06 evaluates the candle that closed at 15:00, so it is still the
     # final eligible entry scan even though wall-clock time is now 15:00:06.
     scan_close_time = floor5(now).time()
-    # Five-engine scanner evaluates completed 5m bars throughout the NSE session.
+    # Two-engine scanner evaluates completed 5m bars throughout the NSE session.
     # Individual engines apply their own entry windows; readiness checks the shared scan.
     active_scan_window = (
         now.weekday() < 5
