@@ -24,7 +24,7 @@ from .config import (
     ENGINE as ENGINE_CFG, IST, UPSTOX_STREAM_ENABLED, OPTION_MIN_DAYS,
     OPTION_PREMIUM_TRACKING,
 )
-from .indicators import add_indicators, compute_features
+from .indicators import add_indicators, candle_index_error, compute_features
 from .market_stream import UpstoxMarketStream
 from .option_quote_sampler import OptionQuoteSampler
 from .options import (initial_option_tracking, snapshot_metrics, validate_option_liquidity,
@@ -755,19 +755,26 @@ class Engine:
                     reason = "latest_bar_mismatch"
                     detail = f"latest={frame.index[-1]} expected={expected}"
                 else:
-                    try:
-                        enriched = add_indicators(frame)
-                        features = compute_features(enriched, ENGINE_CFG.candle_min)
-                    except Exception as exc:
-                        reason = "indicator_error"
-                        detail = f"{type(exc).__name__}: {str(exc)[:120]}"
-                        log.exception("indicator preparation failed for %s", symbol)
+                    sequence_error = candle_index_error(
+                        frame.index, ENGINE_CFG.candle_min, required_window=45,
+                    )
+                    if sequence_error:
+                        reason = sequence_error
+                        detail = f"latest 45-bar sequence rejected: {sequence_error}"
                     else:
-                        if features is not None:
-                            prepared[symbol] = (enriched, features)
+                        try:
+                            enriched = add_indicators(frame)
+                            features = compute_features(enriched, ENGINE_CFG.candle_min)
+                        except Exception as exc:
+                            reason = "indicator_error"
+                            detail = f"{type(exc).__name__}: {str(exc)[:120]}"
+                            log.exception("indicator preparation failed for %s", symbol)
                         else:
-                            reason = "invalid_features"
-                            detail = "latest 45-bar window failed feature validation"
+                            if features is not None:
+                                prepared[symbol] = (enriched, features)
+                            else:
+                                reason = "invalid_features"
+                                detail = "latest 45-bar window failed feature validation"
                 if reason:
                     data_rejects[reason] += 1
                     data_unavailable[symbol] = {"reason": reason, "detail": detail}
