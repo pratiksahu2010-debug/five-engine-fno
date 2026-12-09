@@ -883,17 +883,33 @@ class PostgresStore(MemoryStore):
                 signal_id = int(signal_row[0])
                 cur.execute(
                     """INSERT INTO option_quote_observations
-                       (signal_id,moneyness,candidate_status,instrument_key,
-                        quote_timestamp,quote_received_at,exchange_trade_timestamp,
-                        book_received_at,bid,ask,ltp)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                    (signal_id, "PROBE", "PROBE", instrument_key,
-                     now, now, now, now, 1.00, 1.01, 1.005),
+                       (signal_id,module,symbol,side,underlying_entry,moneyness,candidate_status,
+                        instrument_key,quote_timestamp,quote_received_at,exchange_trade_timestamp,
+                        book_received_at,book_quote_age_sec,bid,ask,ltp,bid_qty,ask_qty,volume,
+                        open_interest,spread_pct,quote_age_sec,implied_volatility,delta,gamma,theta,vega)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                       ON CONFLICT (signal_id,instrument_key,quote_received_at)
+                       WHERE quote_received_at IS NOT NULL
+                       DO UPDATE SET
+                           book_received_at=COALESCE(EXCLUDED.book_received_at, option_quote_observations.book_received_at),
+                           book_quote_age_sec=COALESCE(EXCLUDED.book_quote_age_sec, option_quote_observations.book_quote_age_sec),
+                           bid=COALESCE(EXCLUDED.bid, option_quote_observations.bid),
+                           ask=COALESCE(EXCLUDED.ask, option_quote_observations.ask),
+                           bid_qty=COALESCE(EXCLUDED.bid_qty, option_quote_observations.bid_qty),
+                           ask_qty=COALESCE(EXCLUDED.ask_qty, option_quote_observations.ask_qty)
+                       RETURNING signal_id""",
+                    (signal_id, "A", symbol, "LONG", 100.0, "ATM", "SELECTED",
+                     instrument_key, now, now, now, now, 0.0,
+                     1.00, 1.01, 1.005, 10, 10, 100, 1000, 1.0, 0.0,
+                     0.2, 0.1, 0.05, -0.02, 0.03),
                 )
+                quote_insert_row = cur.fetchone()
+                if not quote_insert_row or int(quote_insert_row[0]) != signal_id:
+                    raise RuntimeError("option quote storage probe INSERT returned no parent signal id")
                 cur.execute(
                     """SELECT signal_id,instrument_key,quote_timestamp,
-                              quote_received_at,exchange_trade_timestamp,
-                              book_received_at,bid,ask,ltp
+                              quote_received_at,exchange_trade_timestamp,book_received_at,
+                              bid,ask,ltp,bid_qty,ask_qty,volume,open_interest
                          FROM option_quote_observations
                         WHERE signal_id=%s AND instrument_key=%s AND quote_received_at=%s""",
                     (signal_id, instrument_key, now),
@@ -905,6 +921,7 @@ class PostgresStore(MemoryStore):
                     int(row[0]) != signal_id or row[1] != instrument_key
                     or any(value != now for value in row[2:6])
                     or tuple(float(value) for value in row[6:9]) != (1.0, 1.01, 1.005)
+                    or tuple(int(value) for value in row[9:13]) != (10, 10, 100, 1000)
                 ):
                     raise RuntimeError("option quote probe read-back did not match inserted values")
             conn.rollback()
