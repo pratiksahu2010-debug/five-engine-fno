@@ -59,6 +59,42 @@ def latest_eligible_bar(now: datetime) -> datetime:
     return eligible_close - timedelta(minutes=ENGINE_CFG.candle_min)
 
 
+def aggregate_minute_bars_to_5m(minute_bars: pd.DataFrame, expected: datetime) -> pd.DataFrame:
+    """Aggregate provider-supplied 1m trade candles into completed 5m bars.
+
+    Only actual returned minute candles are used; no missing minute is filled or
+    synthesized. Only 5m buckets at or before the exact expected completed bar
+    are returned, so the strategy still evaluates its original 5m timeframe.
+    """
+    if minute_bars is None or minute_bars.empty:
+        return pd.DataFrame(columns=OHLCV)
+    expected_start = pd.Timestamp(expected)
+    expected_start = (
+        expected_start.tz_localize(IST)
+        if expected_start.tzinfo is None else expected_start.tz_convert(IST)
+    )
+    frame = minute_bars[OHLCV].sort_index().copy()
+    index = pd.DatetimeIndex(frame.index)
+    index = index.tz_localize(IST) if index.tz is None else index.tz_convert(IST)
+    frame.index = index
+    # Exclude the still-forming bucket and any future provider rows.
+    frame = frame[frame.index < expected_start + pd.Timedelta(minutes=5)]
+    if frame.empty:
+        return pd.DataFrame(columns=OHLCV)
+    buckets = frame.index.floor("5min")
+    grouped = frame.groupby(buckets, sort=True)
+    aggregated = pd.DataFrame({
+        "open": grouped["open"].first(),
+        "high": grouped["high"].max(),
+        "low": grouped["low"].min(),
+        "close": grouped["close"].last(),
+        "volume": grouped["volume"].sum(),
+    })
+    aggregated.index.name = frame.index.name
+    aggregated = aggregated[aggregated.index <= expected_start]
+    return aggregated[OHLCV]
+
+
 def _cooldown_active(bar_ts, last_signal_ts, bars: int) -> bool:
     if not last_signal_ts or bars <= 0:
         return False
@@ -262,6 +298,29 @@ class Engine:
         intraday = intraday[intraday.index <= expected]
         intraday_is_fresh = not intraday.empty and intraday.index[-1] == expected
         historical_fallback_detail = ""
+        if not intraday_is_fresh and (intraday is None or intraday.empty):
+            # Some derivatives can have no 5m response while the 1m endpoint
+            # still exposes their actual trades. Aggregate only provider-returned
+            # 1m candles for this exact completed 5m window; never synthesize data.
+            try:
+                minute_bars = self.client.intraday(
+                    state.info.key, interval=1,
+                )
+                aggregated = aggregate_minute_bars_to_5m(minute_bars, expected)
+                if not aggregated.empty:
+                    intraday = pd.concat([intraday, aggregated]).sort_index()
+                    intraday = intraday[~intraday.index.duplicated(keep="last")]
+                    intraday_is_fresh = intraday.index[-1] == expected
+                    if intraday_is_fresh:
+                        historical_fallback_detail = "intraday_1m_aggregated"
+                else:
+                    historical_fallback_detail = "intraday_1m_empty"
+            except Exception as exc:
+                if getattr(self.client, "auth_failed", False):
+                    raise
+                historical_fallback_detail = (
+                    f"intraday_1m_fallback_error={type(exc).__name__}"
+                )
         if not intraday_is_fresh:
             # Some valid derivative instruments can return an empty intraday
             # snapshot while the same-day historical V3 route has candles.
@@ -288,17 +347,22 @@ class Engine:
                         fallback_latest = (
                             str(same_day.index[-1]) if not same_day.empty else "none"
                         )
-                        historical_fallback_detail = (
-                            f"historical_today_fallback_stale latest={fallback_latest}"
-                        )
+                        historical_fallback_detail = "; ".join(filter(None, (
+                            historical_fallback_detail,
+                            f"historical_today_fallback_stale latest={fallback_latest}",
+                        )))
                 else:
-                    historical_fallback_detail = "historical_today_fallback_empty"
+                    historical_fallback_detail = "; ".join(filter(None, (
+                        historical_fallback_detail,
+                        "historical_today_fallback_empty",
+                    )))
             except Exception as exc:
                 if getattr(self.client, "auth_failed", False):
                     raise
-                historical_fallback_detail = (
-                    f"historical_today_fallback_error={type(exc).__name__}"
-                )
+                historical_fallback_detail = "; ".join(filter(None, (
+                    historical_fallback_detail,
+                    f"historical_today_fallback_error={type(exc).__name__}",
+                )))
 
         if state.info.symbol == "NIFTYFPI":
             intraday_latest = str(intraday.index[-1]) if not intraday.empty else "none"
