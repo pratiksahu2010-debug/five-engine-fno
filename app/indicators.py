@@ -142,6 +142,31 @@ class Features:
     body_frac: float
     close_pos: float          # 0 = closed on low, 1 = closed on high
     range_atr: float
+def candle_index_error(index: pd.Index, candle_min: int = 5, required_window: int = 45) -> Optional[str]:
+    """Return a precise reason when the recent completed-candle sequence is unsafe."""
+    if not isinstance(index, pd.DatetimeIndex):
+        return "invalid_timestamp_index"
+    if index.tz is None:
+        return "naive_timestamps"
+    if not index.is_monotonic_increasing:
+        return "timestamps_not_ascending"
+    if index.has_duplicates:
+        return "duplicate_timestamps"
+    if candle_min < 1:
+        return "invalid_candle_interval"
+    if len(index) < required_window:
+        return "insufficient_history"
+    window = index[-required_window:]
+    if any(ts.second != 0 or ts.microsecond != 0 or ts.minute % candle_min != 0
+           for ts in window):
+        return "misaligned_candle_timestamps"
+    step = pd.Timedelta(minutes=candle_min)
+    for previous, current in zip(window[:-1], window[1:]):
+        # Overnight, weekend and holiday gaps are expected; intraday gaps are not.
+        if current.date() == previous.date() and current - previous != step:
+            return "candle_gap"
+    return None
+
 def compute_features(
     df: pd.DataFrame, candle_min: int = 5, rvol_override: Optional[float] = None,
 ) -> Optional[Features]:
@@ -153,8 +178,7 @@ def compute_features(
     """
     required = ("open", "high", "low", "close", "volume")
     if (not isinstance(df, pd.DataFrame) or len(df) < 45
-            or not isinstance(df.index, pd.DatetimeIndex)
-            or not df.index.is_monotonic_increasing or df.index.has_duplicates
+            or candle_index_error(df.index, candle_min, required_window=45) is not None
             or any(col not in df.columns for col in required)):
         return None
 
