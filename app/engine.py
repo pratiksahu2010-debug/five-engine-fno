@@ -252,20 +252,60 @@ class Engine:
                     intraday = retried
             elif intraday is None:
                 intraday = retried
-        if intraday is None or intraday.empty:
-            state.err = "intraday_empty_after_retry"
-            return state.hist if state.hist is not None else pd.DataFrame(columns=OHLCV)
-        intraday = intraday[OHLCV]
+        intraday = (
+            intraday[OHLCV] if intraday is not None and not intraday.empty
+            else pd.DataFrame(columns=OHLCV)
+        )
         intraday = intraday[intraday.index <= expected]
-        if intraday.empty:
-            state.err = "intraday_has_no_eligible_completed_candles"
-        elif intraday.index[-1] != expected:
+        intraday_is_fresh = not intraday.empty and intraday.index[-1] == expected
+        historical_fallback_detail = ""
+        if not intraday_is_fresh:
+            # Some valid derivative instruments can return an empty intraday
+            # snapshot while the same-day historical V3 route has candles.
+            # Try that route only for the affected symbol and accept it only
+            # when it contains the exact expected completed bar.
+            try:
+                same_day = self.client.historical(
+                    state.info.key,
+                    from_date=now.date(),
+                    to_date=now.date(),
+                    interval=ENGINE_CFG.candle_min,
+                )
+                if same_day is not None and not same_day.empty:
+                    same_day = same_day[OHLCV]
+                    same_day = same_day[same_day.index <= expected]
+                    if not same_day.empty and same_day.index[-1] == expected:
+                        intraday = same_day
+                        intraday_is_fresh = True
+                    else:
+                        fallback_latest = (
+                            str(same_day.index[-1]) if not same_day.empty else "none"
+                        )
+                        historical_fallback_detail = (
+                            f"historical_today_fallback_stale latest={fallback_latest}"
+                        )
+                else:
+                    historical_fallback_detail = "historical_today_fallback_empty"
+            except Exception as exc:
+                if getattr(self.client, "auth_failed", False):
+                    raise
+                historical_fallback_detail = (
+                    f"historical_today_fallback_error={type(exc).__name__}"
+                )
+
+        if intraday_is_fresh:
+            state.err = ""
+        elif intraday.empty:
+            state.err = "intraday_empty_after_retry"
+            if historical_fallback_detail:
+                state.err += f"; {historical_fallback_detail}"
+        else:
             state.err = (
                 f"intraday_stale_after_retry latest={intraday.index[-1]} "
                 f"expected={expected}"
             )
-        else:
-            state.err = ""
+            if historical_fallback_detail:
+                state.err += f"; {historical_fallback_detail}"
         parts = [part for part in (state.hist, intraday) if part is not None and len(part)]
         if not parts:
             return pd.DataFrame(columns=OHLCV)
