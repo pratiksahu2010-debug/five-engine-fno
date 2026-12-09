@@ -1102,9 +1102,9 @@ class Engine:
             "last_cycle_result": self.last_cycle_result,
             "last_cycle_error": self.last_cycle_error,
             "scheduler": {
-                "heartbeat_at": self.scheduler_heartbeat_at,
-                "cycle_in_progress": bool(self.scheduler_cycle_in_progress),
-                "last_exception": self.scheduler_last_exception or None,
+                "heartbeat_at": getattr(self, "scheduler_heartbeat_at", None),
+                "cycle_in_progress": bool(getattr(self, "scheduler_cycle_in_progress", False)),
+                "last_exception": getattr(self, "scheduler_last_exception", "") or None,
             },
             "scheduler": {
                 "heartbeat_at": self.scheduler_heartbeat_at,
