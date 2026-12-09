@@ -29,6 +29,8 @@ class _Cursor:
             self.one = (321,)
         elif self.calls == 6:
             self.one = (321,)
+        elif "SELECT count(*), count(DISTINCT quote_received_at)" in statement:
+            self.one = (2, 2)
         elif "SELECT signal_id,instrument_key,quote_timestamp" in statement:
             if self.fail_readback:
                 self.one = None
