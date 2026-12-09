@@ -458,6 +458,11 @@ def readiness():
         "last_successful_cycle_at": getattr(engine, "last_successful_cycle_at", None),
         "last_cycle_error": getattr(engine, "last_cycle_error", ""),
         "last_cycle_result": getattr(engine, "last_cycle_result", {}),
+        "scheduler": {
+            "heartbeat_at": getattr(engine, "scheduler_heartbeat_at", None),
+            "cycle_in_progress": bool(getattr(engine, "scheduler_cycle_in_progress", False)),
+            "last_exception": getattr(engine, "scheduler_last_exception", "") or None,
+        },
         "paused": bool(getattr(engine, "paused", False)),
         "scanner_standby": bool(getattr(engine, "scanner_lease_standby", False)),
         "coverage": None,
