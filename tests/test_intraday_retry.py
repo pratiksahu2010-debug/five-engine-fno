@@ -134,7 +134,7 @@ def test_same_day_historical_fallback_recovers_exact_expected_bar(monkeypatch):
 
     assert client.calls == 2
     assert client.historical_args == (
-        "NSE_FO|TEST", now.date(), now.date(), 5,
+        "NSE_FO|TEST", now.date() - timedelta(days=1), now.date(), 5,
     )
     assert result.index[-1] == expected
     assert state.err == ""
