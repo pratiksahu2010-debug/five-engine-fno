@@ -208,6 +208,7 @@ class Engine:
     def _load_one(self, state: SymbolState, now: datetime, expected: datetime):
         if state.disabled:
             return None
+        state.err = ""
         if state.warm_day != now.date() and (
             state.warm_retry_at is None or now >= state.warm_retry_at
         ):
@@ -252,9 +253,17 @@ class Engine:
             elif intraday is None:
                 intraday = retried
         if intraday is None or intraday.empty:
+            state.err = "intraday_empty_after_retry"
             return state.hist if state.hist is not None else pd.DataFrame(columns=OHLCV)
         intraday = intraday[OHLCV]
         intraday = intraday[intraday.index <= expected]
+        if intraday.empty:
+            state.err = "intraday_has_no_eligible_completed_candles"
+        elif intraday.index[-1] != expected:
+            state.err = (
+                f"intraday_stale_after_retry latest={intraday.index[-1]} "
+                f"expected={expected}"
+            )
         parts = [part for part in (state.hist, intraday) if part is not None and len(part)]
         if not parts:
             return pd.DataFrame(columns=OHLCV)
@@ -272,9 +281,7 @@ class Engine:
                 try:
                     frame = future.result()
                     result[state.info.symbol] = frame
-                    if frame is not None and not frame.empty:
-                        state.err = ""
-                    elif not state.err:
+                    if (frame is None or frame.empty) and not state.err:
                         state.err = "no_candles_returned"
                 except Exception as exc:
                     state.err = f"{type(exc).__name__}: {str(exc)[:120]}"
@@ -787,6 +794,8 @@ class Engine:
                 elif frame.index[-1] != expected:
                     reason = "latest_bar_mismatch"
                     detail = f"latest={frame.index[-1]} expected={expected}"
+                    if state and state.err:
+                        detail = f"{detail}; source={state.err}"
                 else:
                     sequence_error = candle_index_error(
                         frame.index, ENGINE_CFG.candle_min, required_window=45,
