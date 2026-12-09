@@ -705,12 +705,12 @@ class Engine:
     def run_boundary(self, now: datetime, only: Optional[str] = None, force: bool = False) -> dict:
         if not self.lock.acquire(blocking=False):
             self.last_cycle_busy_count += 1
-            return {"busy": True}
+            return {"busy": True, "busy_reason": "engine_lock_busy"}
         if not self.scanner_lease.acquire():
             self.scanner_lease_standby = bool(self.scanner_lease.contended)
             self.last_cycle_busy_count += 1
             self.lock.release()
-            return {"busy": True, "scanner_lease": "held_by_another_instance"}
+            return {"busy": True, "busy_reason": "scanner_lease_held_by_another_instance"}
         self.scanner_lease_standby = False
         self.last_cycle_started_at = datetime.now(IST).isoformat(timespec="seconds")
         started = _time.monotonic()
