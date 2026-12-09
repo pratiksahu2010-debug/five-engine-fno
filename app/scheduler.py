@@ -132,6 +132,8 @@ def loop(engine: Engine, stop: threading.Event):
                                          "scope": d.get("scope"),
                                          "loaded": d.get("loaded"),
                                          "signals": d.get("signals"),
+                                         "data_rejects": dict(d.get("data_rejects") or {}),
+                                         "data_unavailable": dict(d.get("data_unavailable") or {}),
                                          "rejects": dict(d.get("rejects") or {}),
                                      }
                                      for m, d in res.items() if isinstance(d, dict)
