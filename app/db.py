@@ -12,6 +12,30 @@ from typing import Optional
 
 log = logging.getLogger("db")
 
+
+def _as_utc_datetime(value):
+    """Normalize ISO, datetime, and Unix seconds/milliseconds to UTC."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        try:
+            numeric = float(value)
+            if not math.isfinite(numeric) or numeric <= 0:
+                return None
+            if numeric > 1e11:
+                numeric /= 1000.0
+            parsed = datetime.fromtimestamp(numeric, tz=timezone.utc)
+        except (TypeError, ValueError, OverflowError, OSError):
+            try:
+                parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError("Unsupported timestamp value: {!r}".format(value))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS signals (
     id          BIGSERIAL PRIMARY KEY,
@@ -1346,8 +1370,10 @@ class PostgresStore(MemoryStore):
                    RETURNING signal_id""",
                 (item["signal_id"],item.get("module"),item.get("symbol"),item.get("side"),
                  item.get("underlying_entry"),item.get("moneyness"),item.get("candidate_status"),
-                 item["instrument_key"],item["quote_timestamp"],item.get("quote_received_at") or item["quote_timestamp"],
-                 item.get("exchange_trade_timestamp"),item.get("book_received_at"),item.get("book_quote_age_sec"),
+                 item["instrument_key"],_as_utc_datetime(item["quote_timestamp"]),
+                 _as_utc_datetime(item.get("quote_received_at") or item["quote_timestamp"]),
+                 _as_utc_datetime(item.get("exchange_trade_timestamp")),
+                 _as_utc_datetime(item.get("book_received_at")),item.get("book_quote_age_sec"),
                  item.get("bid"),item.get("ask"),item.get("ltp"),item.get("bid_qty"),item.get("ask_qty"),item.get("volume"),
                  item.get("open_interest"),item.get("spread_pct"),item.get("quote_age_sec"),
                  item.get("implied_volatility"),item.get("delta"),item.get("gamma"),
