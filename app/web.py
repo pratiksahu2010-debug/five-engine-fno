@@ -467,6 +467,14 @@ def readiness():
         "scanner_standby": bool(getattr(engine, "scanner_lease_standby", False)),
         "coverage": None,
     }
+    if active_scan_window and not scanner_health["scheduler"]["cycle_in_progress"]:
+        heartbeat_age = age_seconds(scanner_health["scheduler"]["heartbeat_at"])
+        if heartbeat_age is None or heartbeat_age > 20:
+            return unavailable(
+                "scheduler_heartbeat_stale",
+                scheduler_heartbeat_at=scanner_health["scheduler"]["heartbeat_at"],
+                scheduler_heartbeat_age_seconds=heartbeat_age,
+            )
     provider_health = {}
 
     universe = getattr(engine, "uni", None)
