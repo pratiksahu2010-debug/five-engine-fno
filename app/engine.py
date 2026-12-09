@@ -60,37 +60,39 @@ def latest_eligible_bar(now: datetime) -> datetime:
 
 
 def aggregate_minute_bars_to_5m(minute_bars: pd.DataFrame, expected: datetime) -> pd.DataFrame:
-    """Aggregate provider-supplied 1m trade candles into one completed 5m bar.
+    """Aggregate provider-supplied 1m trade candles into completed 5m bars.
 
     Only actual returned minute candles are used; no missing minute is filled or
-    synthesized. The output is accepted only for the exact expected 5m window.
+    synthesized. Only 5m buckets at or before the exact expected completed bar
+    are returned, so the strategy still evaluates its original 5m timeframe.
     """
     if minute_bars is None or minute_bars.empty:
         return pd.DataFrame(columns=OHLCV)
-    start = pd.Timestamp(expected)
-    start = start.tz_localize(IST) if start.tzinfo is None else start.tz_convert(IST)
-    end = start + pd.Timedelta(minutes=5)
-    frame = minute_bars[OHLCV].sort_index()
+    expected_start = pd.Timestamp(expected)
+    expected_start = (
+        expected_start.tz_localize(IST)
+        if expected_start.tzinfo is None else expected_start.tz_convert(IST)
+    )
+    frame = minute_bars[OHLCV].sort_index().copy()
     index = pd.DatetimeIndex(frame.index)
-    if index.tz is None:
-        index = index.tz_localize(IST)
-    else:
-        index = index.tz_convert(IST)
-    frame = frame.copy()
+    index = index.tz_localize(IST) if index.tz is None else index.tz_convert(IST)
     frame.index = index
-    frame = frame[(frame.index >= start) & (frame.index < end)]
+    # Exclude the still-forming bucket and any future provider rows.
+    frame = frame[frame.index < expected_start + pd.Timedelta(minutes=5)]
     if frame.empty:
         return pd.DataFrame(columns=OHLCV)
-    # A 1m candle exists only when the provider reports trades. Aggregating
-    # available trade candles preserves their actual OHLCV without inventing bars.
-    bar = {
-        "open": float(frame["open"].iloc[0]),
-        "high": float(frame["high"].max()),
-        "low": float(frame["low"].min()),
-        "close": float(frame["close"].iloc[-1]),
-        "volume": float(frame["volume"].sum()),
-    }
-    return pd.DataFrame([bar], index=pd.DatetimeIndex([start], name=frame.index.name))[OHLCV]
+    buckets = frame.index.floor("5min")
+    grouped = frame.groupby(buckets, sort=True)
+    aggregated = pd.DataFrame({
+        "open": grouped["open"].first(),
+        "high": grouped["high"].max(),
+        "low": grouped["low"].min(),
+        "close": grouped["close"].last(),
+        "volume": grouped["volume"].sum(),
+    })
+    aggregated.index.name = frame.index.name
+    aggregated = aggregated[aggregated.index <= expected_start]
+    return aggregated[OHLCV]
 
 
 def _cooldown_active(bar_ts, last_signal_ts, bars: int) -> bool:
