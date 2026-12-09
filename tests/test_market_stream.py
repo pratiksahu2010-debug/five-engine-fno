@@ -164,11 +164,7 @@ def test_handshake_error_summary_never_exposes_authorized_feed_url():
     stream = UpstoxMarketStream(Client())
     exc = RuntimeError("wss://feed.example/socket?code=ONE_TIME_SECRET")
 
-    # Simulate the safe value that the reconnect loop stores for diagnostics.
-    safe_error = (
-        f"{type(exc).__name__}"
-        + " (HTTP 403)"
-    )
+    safe_error = UpstoxMarketStream._safe_error_summary(exc, 403)
 
     assert "ONE_TIME_SECRET" not in safe_error
     assert "wss://" not in safe_error
