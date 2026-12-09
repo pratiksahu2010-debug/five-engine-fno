@@ -837,7 +837,7 @@ class PostgresStore(MemoryStore):
                 cur.execute("SET LOCAL lock_timeout = 5000")
                 cur.execute("SET LOCAL idle_in_transaction_session_timeout = 30000")
                 values_by_column = {
-                    "module": "__STORAGE_PROBE__", "symbol": symbol, "side": "LONG",
+                    "module": "A", "symbol": symbol, "side": "LONG",
                     "bar_ts": now,
                     "trade_day": now.astimezone(timezone(timedelta(hours=5, minutes=30))).date(),
                     "entry": 100.0, "sl": 99.0, "tp1": 101.0, "tp2": 102.0,
