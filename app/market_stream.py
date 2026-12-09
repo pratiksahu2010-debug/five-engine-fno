@@ -212,6 +212,14 @@ class UpstoxMarketStream:
         }
 
     @staticmethod
+    def _safe_error_summary(exc, status):
+        """Summarize a feed error without exposing a one-time authorized URI."""
+        summary = type(exc).__name__
+        if status is not None:
+            summary += f" (HTTP {status})"
+        return summary
+
+    @staticmethod
     def _retry_delay(status, fallback):
         """Avoid hammering Upstox when it rejects a WebSocket handshake."""
         if status in (401, 403):
