@@ -268,9 +268,13 @@ class Engine:
             # Try that route only for the affected symbol and accept it only
             # when it contains the exact expected completed bar.
             try:
+                # Request a bounded two-calendar-day window rather than a
+                # zero-length same-day range. Some provider backends return an
+                # empty result for the latter even while the current session is
+                # available. Only the exact expected completed bar is accepted.
                 same_day = self.client.historical(
                     state.info.key,
-                    from_date=now.date(),
+                    from_date=now.date() - timedelta(days=1),
                     to_date=now.date(),
                     interval=ENGINE_CFG.candle_min,
                 )
