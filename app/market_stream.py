@@ -272,7 +272,12 @@ class UpstoxMarketStream:
                 handshake_meta = self._handshake_metadata(exc)
                 with self._lock:
                     self.connected = False
-                    self.last_error = f"{type(exc).__name__}: {str(exc)[:180]}"
+                    # Exception strings can contain the one-time authorized
+                    # WebSocket URI and its query code. Store only safe metadata.
+                    self.last_error = (
+                        f"{type(exc).__name__}"
+                        + (f" (HTTP {status})" if status is not None else "")
+                    )
                     self.last_handshake_status = status
                     self.last_handshake_request_id = handshake_meta["request_id"]
                     self.last_handshake_server = handshake_meta["server"]
