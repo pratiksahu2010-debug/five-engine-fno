@@ -1102,4 +1102,21 @@ class Engine:
             "scanner_lease_lost": self.scanner_lease.lost,
             "engines": self.diag,
             "upstox": self.client.diagnostics() if hasattr(self.client, "diagnostics") else {},
+            "market_stream": (
+                self.market_stream.diagnostics()
+                if self.market_stream is not None
+                else {
+                    "enabled": bool(UPSTOX_STREAM_ENABLED),
+                    "started": False,
+                    "reason": (
+                        "disabled" if not UPSTOX_STREAM_ENABLED
+                        else "not_started_universe_or_token_unavailable"
+                    ),
+                }
+            ),
+            "option_quote_sampler": (
+                self.option_quote_sampler.diagnostics()
+                if self.option_quote_sampler is not None
+                else {"running": False, "reason": "market_stream_unavailable"}
+            ),
         }
