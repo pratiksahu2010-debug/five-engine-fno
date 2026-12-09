@@ -27,12 +27,15 @@ class _Cursor:
             self.rows = [(name, "YES", None, "NO", "NEVER") for name in names]
         elif self.calls == 5:
             self.one = (321,)
+        elif self.calls == 6:
+            self.one = (321,)
         elif "SELECT signal_id,instrument_key,quote_timestamp" in statement:
             if self.fail_readback:
                 self.one = None
             else:
                 stamp = params[2]
-                self.one = (321, params[1], stamp, stamp, stamp, stamp, 1.0, 1.01, 1.005)
+                self.one = (321, params[1], stamp, stamp, stamp, stamp,
+                            1.0, 1.01, 1.005, 10, 10, 100, 1000)
 
     def fetchall(self):
         return self.rows
