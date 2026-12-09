@@ -333,9 +333,11 @@ class Engine:
                     result[state.info.symbol] = None
         return result
 
-    def _option_for(self, sig: Signal, now: datetime):
+    def _option_for(self, sig: Signal, now: datetime, diag: Optional[dict] = None):
         """Select only ATM/one-ITM contracts; observe one OTM contract separately."""
         if not self.uni or not sig.info:
+            if diag is not None:
+                diag.setdefault("option_rejects", Counter())["universe_or_symbol_info_missing"] += 1
             return None
         underlying = sig.info.underlying or sig.info.symbol
         candidates_by_type = option_moneyness_candidates(
@@ -348,17 +350,23 @@ class Engine:
         ]
         otm = candidates_by_type.get("OTM")
         if not primary:
+            if diag is not None:
+                diag.setdefault("option_rejects", Counter())["no_atm_or_itm_contract"] += 1
             return None
 
         quote_candidates = [rec for _label, rec in primary]
         if otm is not None:
             quote_candidates.append(otm)
         quotes = {}
+        quote_error = None
         if config.OPTION_MARKET_SNAPSHOT or config.OPTION_LIQUIDITY_CHECKS or OPTION_PREMIUM_TRACKING:
             try:
                 quotes = self.client.full_quotes([item.key for item in quote_candidates]) or {}
             except Exception as exc:
-                log.warning("option quote batch failed for %s: %s", sig.symbol, type(exc).__name__)
+                quote_error = type(exc).__name__
+                log.warning("option quote batch failed for %s: %s", sig.symbol, quote_error)
+                if diag is not None:
+                    diag.setdefault("option_rejects", Counter())["quote_api_error"] += 1
 
         def metrics_for(candidate):
             raw = quotes.get(candidate.key)
@@ -370,6 +378,7 @@ class Engine:
 
         valid = []
         metrics_by_key = {}
+        liquidity_rejects = Counter()
         for label, candidate in primary:
             metrics = metrics_for(candidate)
             metrics_by_key[candidate.key] = metrics
@@ -377,6 +386,8 @@ class Engine:
                 metrics, config.OPTION_MIN_VOLUME, config.OPTION_MIN_OI,
                 config.OPTION_MAX_SPREAD_PCT, config.OPTION_MAX_QUOTE_AGE_SEC,
             )
+            if not ok:
+                liquidity_rejects[_reason] += 1
             if ok:
                 valid.append((
                     float(metrics.get("spread_pct", 999.0)),
@@ -393,8 +404,17 @@ class Engine:
             status = "LIQUIDITY_VERIFIED"
         else:
             if config.OPTION_LIQUIDITY_CHECKS:
+                if diag is not None:
+                    if liquidity_rejects:
+                        diag.setdefault("option_rejects", Counter()).update(liquidity_rejects)
+                    elif quote_error:
+                        diag.setdefault("option_rejects", Counter())["quote_api_error_no_usable_quotes"] += 1
+                    else:
+                        diag.setdefault("option_rejects", Counter())["no_usable_option_quotes"] += 1
                 return None
             selected_label, selected = primary[0]
+            if diag is not None:
+                diag.setdefault("option_rejects", Counter())["liquidity_unverified_fallback"] += 1
             status = "ATM_FALLBACK_UNVERIFIED" if selected_label == "ATM" else "ITM_FALLBACK_UNVERIFIED"
 
         metrics = metrics_by_key.get(selected.key, {})
@@ -428,10 +448,14 @@ class Engine:
         }
 
     def _persist_and_notify(self, sig: Signal, now: datetime, diag: dict) -> bool:
-        sig.option = self._option_for(sig, now)
+        side_key = "call" if sig.side > 0 else "put"
+        diag.setdefault("qualified_direction", Counter())[side_key] += 1
+        sig.option = self._option_for(sig, now, diag)
         if sig.option is None:
             diag["rejects"]["option_unavailable"] += 1
+            diag.setdefault("option_rejects", Counter())["contract_selection_failed"] += 1
             return False
+        diag.setdefault("option_selected", Counter())[side_key] += 1
         option_keys_to_add = [sig.option.get("_key")]
         contract_candidates = sig.option.get("contract_candidates") or {}
         if isinstance(contract_candidates, dict):
@@ -935,6 +959,10 @@ class Engine:
                     output[module_id] = diag
                     continue
                 evaluate_started = _time.monotonic()
+                diag["directional_candidates"] = Counter()
+                diag["qualified_direction"] = Counter()
+                diag["option_selected"] = Counter()
+                diag["option_rejects"] = Counter()
                 module_open_rows = []
                 for symbol, (frame, features) in prepared.items():
                     state = self.states[symbol]
@@ -961,6 +989,12 @@ class Engine:
                     if not force and not (time(9, 20) <= features.bar_end.time() <= time(15, 0)):
                         diag["rejects"]["entry_window_closed"] += 1
                         continue
+                    # Count directional setups before strategy filters so CALL/PUT
+                    # silence can be separated from missing market data and rule rejects.
+                    if features.ema9 > features.ema21 and features.close > features.vwap:
+                        diag["directional_candidates"]["call"] += 1
+                    elif features.ema9 < features.ema21 and features.close < features.vwap:
+                        diag["directional_candidates"]["put"] += 1
                     try:
                         signal, reason = strategy.evaluate(state.info, frame, features, Ctx(ignore_time=force))
                     except Exception as exc:
@@ -997,6 +1031,8 @@ class Engine:
                         dict(value) if key in (
                             "rejects", "data_rejects", "data_unavailable",
                             "tracking_errors", "system_errors", "delivery_errors",
+                            "directional_candidates", "qualified_direction",
+                            "option_selected", "option_rejects",
                         ) else value
                     )
                     for key, value in diag.items()
@@ -1004,6 +1040,8 @@ class Engine:
                         "scope", "symbols", "loaded", "fresh", "signals",
                         "data_rejects", "data_unavailable", "rejects",
                         "tracking_errors", "system_errors", "delivery_errors",
+                        "directional_candidates", "qualified_direction",
+                        "option_selected", "option_rejects",
                         "duration_seconds", "fetch_seconds", "evaluate_seconds",
                     )
                 }
