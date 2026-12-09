@@ -448,7 +448,19 @@ class Engine:
         }
 
     def _persist_and_notify(self, sig: Signal, now: datetime, diag: dict) -> bool:
-        side_key = "call" if sig.side > 0 else "put"
+        # Signal.side is the canonical string direction ("LONG" | "SHORT").
+        # Compare explicit direction values; never compare strings with integers.
+        direction = str(getattr(sig, "side", "")).strip().upper()
+        if direction in ("LONG", "BUY", "CALL", "CE", "1", "+1"):
+            side_key = "call"
+        elif direction in ("SHORT", "SELL", "PUT", "PE", "-1"):
+            side_key = "put"
+        else:
+            diag.setdefault("system_errors", Counter())["invalid_signal_direction"] += 1
+            log.error("refusing signal with invalid direction module=%s symbol=%s side=%r",
+                      getattr(sig, "module", "?"), getattr(sig, "symbol", "?"),
+                      getattr(sig, "side", None))
+            return False
         diag.setdefault("qualified_direction", Counter())[side_key] += 1
         sig.option = self._option_for(sig, now, diag)
         if sig.option is None:

@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from collections import Counter
 from types import SimpleNamespace
 
 import pandas as pd
@@ -317,3 +318,14 @@ def test_cycle_exposes_per_symbol_data_rejections_in_status(monkeypatch):
         assert result[module_id]["data_rejects"] == {"data_fetch_error": 1}
         assert result[module_id]["data_unavailable"]["RELIANCE"]["detail"].startswith("UpstoxError")
         assert engine.last_cycle_result[module_id]["data_rejects"] == {"data_fetch_error": 1}
+
+
+def test_persist_and_notify_routes_string_signal_directions_without_type_error(monkeypatch):
+    engine = engine_module.Engine(SimpleNamespace(), FakeStore(), notify=lambda *a, **k: True)
+    monkeypatch.setattr(engine, "_option_for", lambda *_args: None)
+    for direction, expected in (("LONG", "call"), ("SHORT", "put")):
+        diag = {"rejects": Counter()}
+        signal = SimpleNamespace(side=direction, module="A", symbol="RELIANCE")
+        assert engine._persist_and_notify(signal, datetime.now().astimezone(), diag) is False
+        assert diag["qualified_direction"][expected] == 1
+        assert diag["option_rejects"]["contract_selection_failed"] == 1
