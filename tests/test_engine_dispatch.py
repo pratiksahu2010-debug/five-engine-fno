@@ -57,6 +57,8 @@ def test_engine_dispatches_only_a_and_hybrid(monkeypatch):
     assert called == ["HYBRID"]
     assert result["A"]["scope"] == "disabled"
     assert result["HYBRID"]["rejects"]["fixture_reject"] == 1
+    assert engine.last_cycle_result["HYBRID"]["rejects"] == {"fixture_reject": 1}
+    assert engine.last_cycle_result["A"]["rejects"] == {}
     assert engine.last_cycle_error == ""
 
 
