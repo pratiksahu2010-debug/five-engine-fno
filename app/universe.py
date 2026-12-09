@@ -57,11 +57,43 @@ def resolve_nse(rows: Iterable[dict], today: datetime, stock_candidates: list,
     eq: dict = {}
     fut_by_und: dict = {}
     index_futs: dict = {}
+    index_spot_keys: dict = {}
     opts: dict = {}
     horizon = today + timedelta(days=45)
 
+    # Prefer the cash-index feed for index strategy candles. The F&O future
+    # remains the source of contract metadata (expiry/lot) and option discovery
+    # remains tied to the same underlying. In particular, Upstox lists Nifty
+    # FPI 150 as an NSE_INDEX instrument even when its NSE_FO future candle
+    # endpoint returns an empty snapshot.
+    index_spot_names = {
+        "NIFTY": ("NIFTY 50",),
+        "BANKNIFTY": ("NIFTY BANK", "NIFTY BANK INDEX"),
+        "FINNIFTY": ("NIFTY FINANCIAL SERVICES", "NIFTY FIN SERVICE"),
+        "MIDCPNIFTY": ("NIFTY MIDCAP SELECT", "NIFTY MIDCAP SELECT INDEX"),
+        "NIFTYNXT50": ("NIFTY NEXT 50",),
+        "NIFTYFPI": ("NIFTY FPI 150", "NIFTY INDIA FPI 150"),
+    }
+    def _normal_name(value):
+        return "".join(ch for ch in str(value or "").upper() if ch.isalnum())
+
+    wanted_index_names = {
+        _normal_name(alias): symbol
+        for symbol, aliases in index_spot_names.items()
+        for alias in aliases
+    }
+
     for row in rows:
         seg = row.get("segment")
+        if seg == "NSE_INDEX":
+            key = row.get("instrument_key")
+            if key and str(key).startswith("NSE_INDEX|"):
+                for label in (row.get("name"), row.get("trading_symbol"),
+                              row.get("short_name")):
+                    symbol = wanted_index_names.get(_normal_name(label))
+                    if symbol and symbol in explicit_indices:
+                        index_spot_keys[symbol] = key
+            continue
         if seg == "NSE_EQ":
             sym = row.get("trading_symbol")
             if sym in want and row.get("instrument_type") == "EQ":
@@ -109,13 +141,17 @@ def resolve_nse(rows: Iterable[dict], today: datetime, stock_candidates: list,
             continue
         future = _pick_future(futs, today)
         if future:
+            candle_key = index_spot_keys.get(name) or future[1]
+            candle_source = "NSE_INDEX" if name in index_spot_keys else "NSE_FO_FUTURE_FALLBACK"
             log.info(
-                "index future resolved: symbol=%s instrument_key=%s trading_symbol=%s "
-                "expiry=%s lot_size=%s tick_size=%s segment=NSE_FO instrument_type=FUT",
-                name, future[1], future[3], future[0].date(), future[2], future[4],
+                "index future resolved: symbol=%s future_key=%s candle_key=%s "
+                "candle_source=%s trading_symbol=%s expiry=%s lot_size=%s "
+                "tick_size=%s segment=NSE_FO instrument_type=FUT",
+                name, future[1], candle_key, candle_source, future[3],
+                future[0].date(), future[2], future[4],
             )
             uni.normal.append(SymbolInfo(
-                name, future[1], "normal", lot=future[2], tick=0.05,
+                name, candle_key, "normal", lot=future[2], tick=0.05,
                 is_index=True, expiry=future[0].strftime("%d%b%y").upper(),
                 underlying=name))
         else:
