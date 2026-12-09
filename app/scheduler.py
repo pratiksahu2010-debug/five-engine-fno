@@ -87,6 +87,7 @@ def _next_due(now: datetime) -> datetime:
 def loop(engine: Engine, stop: threading.Event):
     log.info("scheduler started")
     last_run = None
+    last_busy_log_at = None
     while not stop.is_set():
         now = datetime.now(IST)
         _notify_auth_state(engine, now)
@@ -113,11 +114,21 @@ def loop(engine: Engine, stop: threading.Event):
                     # A concurrent /force scan can hold the engine lock. Do not
                     # consume this candle boundary when run_boundary reports busy:
                     # retry on the next scheduler tick after the lock is released.
-                    if not (isinstance(res, dict) and res.get("busy")):
+                    if isinstance(res, dict) and res.get("busy"):
+                        # A busy result is not a scan. Keep this candle eligible for retry,
+                        # but report why it is blocked instead of logging a misleading {}.
+                        if (last_busy_log_at is None
+                                or (now - last_busy_log_at).total_seconds() >= 30):
+                            log.warning("cycle %s deferred: %s",
+                                        bar_close.strftime("%H:%M"),
+                                        res.get("busy_reason", "scanner_busy"))
+                            last_busy_log_at = now
+                    else:
                         last_run = bar_close
-                    log.info("cycle %s -> %s", bar_close.strftime("%H:%M"),
-                             {m: (d.get("scope"), d.get("loaded"), d.get("signals")) for m, d in res.items()
-                              if isinstance(d, dict)})
+                        last_busy_log_at = None
+                        log.info("cycle %s -> %s", bar_close.strftime("%H:%M"),
+                                 {m: (d.get("scope"), d.get("loaded"), d.get("signals")) for m, d in res.items()
+                                  if isinstance(d, dict)})
                 except Exception:
                     # Avoid a tight retry loop for unexpected failures. The engine's
                     # own per-cycle diagnostics report module-level failures.
