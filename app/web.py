@@ -310,6 +310,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="Five Engine NSE F&O Signal Bot", version="1.0.0", lifespan=lifespan)
 
 
+@app.head("/")
 @app.get("/")
 @app.get("/health")
 def health():
