@@ -296,7 +296,7 @@ class Engine:
         intraday = intraday[intraday.index <= expected]
         intraday_is_fresh = not intraday.empty and intraday.index[-1] == expected
         historical_fallback_detail = ""
-        if not intraday_is_fresh:
+        if not intraday_is_fresh and (intraday is None or intraday.empty):
             # Some derivatives can have no 5m response while the 1m endpoint
             # still exposes their actual trades. Aggregate only provider-returned
             # 1m candles for this exact completed 5m window; never synthesize data.
