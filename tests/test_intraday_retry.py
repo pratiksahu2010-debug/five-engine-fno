@@ -58,6 +58,7 @@ def test_stale_intraday_snapshot_is_retried_until_expected_completed_bar(monkeyp
 
     assert client.calls == 2
     assert result.index[-1] == expected
+    assert state.err == ""
 
 
 def test_current_intraday_snapshot_is_not_retried(monkeypatch):
@@ -95,3 +96,4 @@ def test_stale_intraday_data_remains_stale_after_retry(monkeypatch):
 
     assert client.calls == 2
     assert result.index[-1] == expected - timedelta(minutes=5)
+    assert state.err.startswith("intraday_stale_after_retry")
