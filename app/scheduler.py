@@ -127,8 +127,15 @@ def loop(engine: Engine, stop: threading.Event):
                         last_run = bar_close
                         last_busy_log_at = None
                         log.info("cycle %s -> %s", bar_close.strftime("%H:%M"),
-                                 {m: (d.get("scope"), d.get("loaded"), d.get("signals")) for m, d in res.items()
-                                  if isinstance(d, dict)})
+                                 {
+                                     m: {
+                                         "scope": d.get("scope"),
+                                         "loaded": d.get("loaded"),
+                                         "signals": d.get("signals"),
+                                         "rejects": dict(d.get("rejects") or {}),
+                                     }
+                                     for m, d in res.items() if isinstance(d, dict)
+                                 })
                 except Exception:
                     # Avoid a tight retry loop for unexpected failures. The engine's
                     # own per-cycle diagnostics report module-level failures.
