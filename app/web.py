@@ -24,6 +24,7 @@ from .telegram import send
 from .telegram_polling import TelegramPoller, get_persistent_state
 from .upstox import UpstoxClient
 from .symbols import EXPECTED_UNIVERSE_SIZE
+from .readiness import scanner_coverage
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -328,8 +329,11 @@ def readiness():
     /health remains a pure liveness endpoint. This endpoint deliberately fails
     closed when the scanner could not authenticate or resolve its fixed universe.
     """
-    def unavailable(reason):
-        return JSONResponse(status_code=503, content={"ready": False, "reason": reason})
+    def unavailable(reason, **details):
+        return JSONResponse(
+            status_code=503,
+            content={"ready": False, "reason": reason, **details},
+        )
 
     if not _started or engine is None or store is None:
         return unavailable("application_not_initialized")
@@ -438,6 +442,7 @@ def readiness():
         "last_cycle_result": getattr(engine, "last_cycle_result", {}),
         "paused": bool(getattr(engine, "paused", False)),
         "scanner_standby": bool(getattr(engine, "scanner_lease_standby", False)),
+        "coverage": None,
     }
     provider_health = {}
 
@@ -512,12 +517,21 @@ def readiness():
             except (AttributeError, TypeError, ValueError):
                 return unavailable("scanner_result_invalid")
             if expected != EXPECTED_UNIVERSE_SIZE:
-                return unavailable("scanner_symbol_count_mismatch")
-            minimum_loaded = max(1, int(expected * 0.90))
-            if loaded < minimum_loaded:
-                return unavailable("scanner_data_incomplete")
-            if fresh < minimum_loaded:
-                return unavailable("scanner_fresh_data_incomplete")
+                return unavailable(
+                    "scanner_symbol_count_mismatch",
+                    coverage={
+                        "expected": EXPECTED_UNIVERSE_SIZE,
+                        "scanner_expected": expected,
+                        "loaded": loaded,
+                        "fresh": fresh,
+                    },
+                )
+            coverage = scanner_coverage(EXPECTED_UNIVERSE_SIZE, loaded, fresh)
+            scanner_health["coverage"] = coverage
+            if loaded != EXPECTED_UNIVERSE_SIZE:
+                return unavailable("scanner_data_incomplete", coverage=coverage)
+            if fresh != EXPECTED_UNIVERSE_SIZE:
+                return unavailable("scanner_fresh_data_incomplete", coverage=coverage)
 
             try:
                 provider_health = client.diagnostics() if hasattr(client, "diagnostics") else {}
@@ -585,6 +599,7 @@ def readiness():
             "last_cycle_error": scanner_health["last_cycle_error"],
             "duration_seconds": scanner_health.get("duration_seconds"),
             "last_cycle_result": scanner_health["last_cycle_result"],
+            "coverage": scanner_health["coverage"],
             "paused": scanner_health["paused"],
             "standby_during_rolling_deploy": scanner_health["scanner_standby"],
             "strategy_enabled": not bool(config.engine_configuration_error()),
