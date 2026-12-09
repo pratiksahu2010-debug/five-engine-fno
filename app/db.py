@@ -373,6 +373,28 @@ MIGRATIONS = (
         ALTER TABLE option_quote_observations ADD COLUMN IF NOT EXISTS book_received_at TIMESTAMPTZ;
         ALTER TABLE option_quote_observations ADD COLUMN IF NOT EXISTS book_quote_age_sec DOUBLE PRECISION;
     """),
+    (13, "drop_legacy_option_quote_timestamp_unique", """
+        DO $drop_legacy_option_quote_unique$
+        DECLARE legacy_constraint TEXT;
+        BEGIN
+            IF to_regclass('option_quote_observations') IS NOT NULL THEN
+                FOR legacy_constraint IN
+                    SELECT conname
+                      FROM pg_constraint
+                     WHERE conrelid='option_quote_observations'::regclass
+                       AND contype='u'
+                       AND pg_get_constraintdef(oid) =
+                           'UNIQUE (signal_id, instrument_key, quote_timestamp)'
+                LOOP
+                    EXECUTE format(
+                        'ALTER TABLE option_quote_observations DROP CONSTRAINT %I',
+                        legacy_constraint
+                    );
+                END LOOP;
+            END IF;
+        END
+        $drop_legacy_option_quote_unique$;
+    """),
     (9, "actor_cqrs_event_store", """
         CREATE TABLE IF NOT EXISTS domain_events (
             event_id TEXT PRIMARY KEY,
@@ -881,8 +903,7 @@ class PostgresStore(MemoryStore):
                 if not signal_row:
                     raise RuntimeError("option quote probe could not create its temporary parent row")
                 signal_id = int(signal_row[0])
-                cur.execute(
-                    """INSERT INTO option_quote_observations
+                quote_insert_sql = """INSERT INTO option_quote_observations
                        (signal_id,module,symbol,side,underlying_entry,moneyness,candidate_status,
                         instrument_key,quote_timestamp,quote_received_at,exchange_trade_timestamp,
                         book_received_at,book_quote_age_sec,bid,ask,ltp,bid_qty,ask_qty,volume,
@@ -897,15 +918,27 @@ class PostgresStore(MemoryStore):
                            ask=COALESCE(EXCLUDED.ask, option_quote_observations.ask),
                            bid_qty=COALESCE(EXCLUDED.bid_qty, option_quote_observations.bid_qty),
                            ask_qty=COALESCE(EXCLUDED.ask_qty, option_quote_observations.ask_qty)
-                       RETURNING signal_id""",
-                    (signal_id, "A", symbol, "LONG", 100.0, "ATM", "SELECTED",
-                     instrument_key, now, now, now, now, 0.0,
-                     1.00, 1.01, 1.005, 10, 10, 100, 1000, 1.0, 0.0,
-                     0.2, 0.1, 0.05, -0.02, 0.03),
+                       RETURNING signal_id"""
+                quote_values = (
+                    signal_id, "A", symbol, "LONG", 100.0, "ATM", "SELECTED",
+                    instrument_key, now, now, now, now, 0.0,
+                    1.00, 1.01, 1.005, 10, 10, 100, 1000, 1.0, 0.0,
+                    0.2, 0.1, 0.05, -0.02, 0.03,
                 )
+                cur.execute(quote_insert_sql, quote_values)
                 quote_insert_row = cur.fetchone()
                 if not quote_insert_row or int(quote_insert_row[0]) != signal_id:
                     raise RuntimeError("option quote storage probe INSERT returned no parent signal id")
+
+                # Same exchange quote timestamp, different local receipt times
+                # must be accepted by the new receipt-time uniqueness key.
+                second_receipt = now + timedelta(milliseconds=1)
+                second_values = list(quote_values)
+                second_values[9] = second_receipt
+                cur.execute(quote_insert_sql, tuple(second_values))
+                second_insert_row = cur.fetchone()
+                if not second_insert_row or int(second_insert_row[0]) != signal_id:
+                    raise RuntimeError("second option quote receipt-time INSERT failed")
                 cur.execute(
                     """SELECT signal_id,instrument_key,quote_timestamp,
                               quote_received_at,exchange_trade_timestamp,book_received_at,
@@ -917,6 +950,17 @@ class PostgresStore(MemoryStore):
                 row = cur.fetchone()
                 if not row:
                     raise RuntimeError("option quote probe read-back returned no row")
+                cur.execute(
+                    """SELECT count(*), count(DISTINCT quote_received_at)
+                         FROM option_quote_observations
+                        WHERE signal_id=%s AND instrument_key=%s AND quote_timestamp=%s""",
+                    (signal_id, instrument_key, now),
+                )
+                receipt_counts = cur.fetchone()
+                if not receipt_counts or tuple(int(value) for value in receipt_counts) != (2, 2):
+                    raise RuntimeError(
+                        "legacy quote_timestamp uniqueness still blocks distinct receipt-time observations"
+                    )
                 if (
                     int(row[0]) != signal_id or row[1] != instrument_key
                     or any(value != now for value in row[2:6])
