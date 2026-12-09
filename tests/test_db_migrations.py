@@ -3,7 +3,7 @@ import pytest
 from app import db
 
 
-REQUIRED_MIGRATIONS = set(range(1, 13))
+REQUIRED_MIGRATIONS = set(range(1, 14))
 
 
 def test_postgres_schema_verification_accepts_all_known_migrations():
