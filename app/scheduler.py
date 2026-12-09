@@ -86,10 +86,14 @@ def _next_due(now: datetime) -> datetime:
 
 def loop(engine: Engine, stop: threading.Event):
     log.info("scheduler started")
+    engine.scheduler_heartbeat_at = datetime.now(IST).isoformat(timespec="seconds")
+    engine.scheduler_cycle_in_progress = False
+    engine.scheduler_last_exception = ""
     last_run = None
     last_busy_log_at = None
     while not stop.is_set():
         now = datetime.now(IST)
+        engine.scheduler_heartbeat_at = now.isoformat(timespec="seconds")
         _notify_auth_state(engine, now)
         _notify_option_quote_access(engine, now)
         try:
@@ -110,6 +114,7 @@ def loop(engine: Engine, stop: threading.Event):
                 last_run = bar_close
             else:
                 try:
+                    engine.scheduler_cycle_in_progress = True
                     res = engine.run_boundary(now)
                     # A concurrent /force scan can hold the engine lock. Do not
                     # consume this candle boundary when run_boundary reports busy:
@@ -126,6 +131,7 @@ def loop(engine: Engine, stop: threading.Event):
                     else:
                         last_run = bar_close
                         last_busy_log_at = None
+                        engine.scheduler_last_exception = ""
                         log.info("cycle %s -> %s", bar_close.strftime("%H:%M"),
                                  {
                                      m: {
@@ -138,11 +144,14 @@ def loop(engine: Engine, stop: threading.Event):
                                      }
                                      for m, d in res.items() if isinstance(d, dict)
                                  })
-                except Exception:
-                    # Avoid a tight retry loop for unexpected failures. The engine's
-                    # own per-cycle diagnostics report module-level failures.
+                except Exception as exc:
+                    # Record failures for protected diagnostics and readiness.
+                    # Consume this boundary once to avoid hammering provider APIs.
                     last_run = bar_close
+                    engine.scheduler_last_exception = f"{type(exc).__name__}: {str(exc)[:160]}"
                     log.exception("run_boundary failed")
+                finally:
+                    engine.scheduler_cycle_in_progress = False
         stop.wait(2.0)
     if engine.market_stream is not None:
         engine.market_stream.stop()

@@ -458,10 +458,23 @@ def readiness():
         "last_successful_cycle_at": getattr(engine, "last_successful_cycle_at", None),
         "last_cycle_error": getattr(engine, "last_cycle_error", ""),
         "last_cycle_result": getattr(engine, "last_cycle_result", {}),
+        "scheduler": {
+            "heartbeat_at": getattr(engine, "scheduler_heartbeat_at", None),
+            "cycle_in_progress": bool(getattr(engine, "scheduler_cycle_in_progress", False)),
+            "last_exception": getattr(engine, "scheduler_last_exception", "") or None,
+        },
         "paused": bool(getattr(engine, "paused", False)),
         "scanner_standby": bool(getattr(engine, "scanner_lease_standby", False)),
         "coverage": None,
     }
+    if active_scan_window and not scanner_health["scheduler"]["cycle_in_progress"]:
+        heartbeat_age = age_seconds(scanner_health["scheduler"]["heartbeat_at"])
+        if heartbeat_age is None or heartbeat_age > 20:
+            return unavailable(
+                "scheduler_heartbeat_stale",
+                scheduler_heartbeat_at=scanner_health["scheduler"]["heartbeat_at"],
+                scheduler_heartbeat_age_seconds=heartbeat_age,
+            )
     provider_health = {}
 
     universe = getattr(engine, "uni", None)
