@@ -281,3 +281,38 @@ def test_housekeeping_skips_outbox_when_local_scan_lock_is_busy():
     assert engine._last_outbox_poll_at is None
     assert not lease.started
     assert not lease.released
+
+
+def test_load_many_preserves_reason_when_symbol_returns_no_candles(monkeypatch):
+    import pandas as pd
+
+    engine = engine_module.Engine(SimpleNamespace(), FakeStore(), notify=lambda *a, **k: True)
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "FNO", tick=0.05)
+    state = engine_module.SymbolState(info, err="historical warm-up returned no bars")
+    engine.states = {"RELIANCE": state}
+    monkeypatch.setattr(engine, "_load_one", lambda *_args: pd.DataFrame(columns=engine_module.OHLCV))
+    now = datetime.fromisoformat("2026-12-01T10:36:06+05:30")
+    result = engine._load_many(now, engine_module.latest_eligible_bar(now))
+    assert result["RELIANCE"].empty
+    assert state.err == "historical warm-up returned no bars"
+
+
+def test_cycle_exposes_per_symbol_data_rejections_in_status(monkeypatch):
+    engine = engine_module.Engine(SimpleNamespace(), FakeStore(), notify=lambda *a, **k: True)
+    info = SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "FNO", tick=0.05)
+    state = engine_module.SymbolState(info, err="UpstoxError: temporary data failure")
+    engine.states = {"RELIANCE": state}
+    engine.uni = SimpleNamespace(ready=True)
+    engine.scanner_lease = FakeLease()
+    now = datetime.fromisoformat("2026-12-01T10:36:06+05:30")
+    monkeypatch.setattr(engine, "ensure_universe", lambda _now: None)
+    monkeypatch.setattr(engine, "_load_many", lambda _now, _expected: {"RELIANCE": None})
+    monkeypatch.setattr(engine, "_deliver_pending", lambda *_args: None)
+    monkeypatch.setattr(engine_module.config, "ENTRY_TRAINING_ENABLED", False)
+    for module_id in engine_module.MODULES:
+        monkeypatch.setitem(engine_module.ENGINE_ENABLED, module_id, True)
+    result = engine.run_boundary(now)
+    for module_id in ("A", "HYBRID"):
+        assert result[module_id]["data_rejects"] == {"data_fetch_error": 1}
+        assert result[module_id]["data_unavailable"]["RELIANCE"]["detail"].startswith("UpstoxError")
+        assert engine.last_cycle_result[module_id]["data_rejects"] == {"data_fetch_error": 1}
