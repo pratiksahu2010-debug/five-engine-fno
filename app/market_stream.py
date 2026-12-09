@@ -282,10 +282,7 @@ class UpstoxMarketStream:
                     self.connected = False
                     # Exception strings can contain the one-time authorized
                     # WebSocket URI and its query code. Store only safe metadata.
-                    self.last_error = (
-                        f"{type(exc).__name__}"
-                        + (f" (HTTP {status})" if status is not None else "")
-                    )
+                    self.last_error = self._safe_error_summary(exc, status)
                     self.last_handshake_status = status
                     self.last_handshake_request_id = handshake_meta["request_id"]
                     self.last_handshake_server = handshake_meta["server"]
