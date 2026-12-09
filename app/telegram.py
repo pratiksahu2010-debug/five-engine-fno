@@ -14,9 +14,6 @@ from .config import DRY_RUN, TELEGRAM_CHAT_ID, TELEGRAM_TOKEN
 log = logging.getLogger("telegram")
 ENGINE_LABELS = {
     "A": "A · EMA crossover",
-    "D": "D · Donchian breakout",
-    "G": "G · Opening-range breakout",
-    "MORNING_V1": "Morning V1 · trend breakout",
     "HYBRID": "Hybrid · EMA/VWAP momentum",
 }
 _lock = threading.Lock()
