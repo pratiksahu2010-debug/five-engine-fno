@@ -94,7 +94,7 @@ def _init():
 
             if config.RUN_SCHEDULER:
                 try:
-                    send(f"<b>✅ Five-engine F&amp;O signal bot started {datetime.now(IST):%d %b %H:%M} IST · store {candidate_store.kind}</b>", silent=True)
+                    send(f"<b>✅ Two-engine F&amp;O signal bot started {datetime.now(IST):%d %b %H:%M} IST · store {candidate_store.kind}</b>", silent=True)
                 except Exception:
                     log.exception("startup notification failed; scanner remains active")
 
