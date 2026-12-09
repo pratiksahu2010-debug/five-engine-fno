@@ -68,8 +68,20 @@ ENTRY_TRAINING_ENABLED = _b("ENTRY_TRAINING_ENABLED", "1")  # multi-session entr
 
 # The two-engine bot runs A and Hybrid independently.
 ENABLE_NORMAL = _b("ENABLE_NORMAL", "0")  # legacy config compatibility only
-ENABLE_ENGINE_A = _b("ENABLE_ENGINE_A", "0")
-ENABLE_HYBRID = _b("ENABLE_HYBRID", "0")
+ENABLE_ENGINE_A = _b("ENABLE_ENGINE_A", "1")
+ENABLE_HYBRID = _b("ENABLE_HYBRID", "1")
+
+
+def engine_configuration_error(enable_a=None, enable_hybrid=None):
+    """Return a startup-blocking reason unless both approved engines are enabled."""
+    a_enabled = ENABLE_ENGINE_A if enable_a is None else bool(enable_a)
+    hybrid_enabled = ENABLE_HYBRID if enable_hybrid is None else bool(enable_hybrid)
+    disabled = []
+    if not a_enabled:
+        disabled.append("A")
+    if not hybrid_enabled:
+        disabled.append("HYBRID")
+    return ("required_engines_disabled:" + ",".join(disabled)) if disabled else ""
 
 
 # --------------------------------------------------------------------------- #
