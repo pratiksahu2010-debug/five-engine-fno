@@ -52,3 +52,26 @@ def test_postgres_quote_insert_binds_all_timestamp_columns_as_utc(monkeypatch):
     assert params[9] == datetime.fromtimestamp(1796800000, tz=timezone.utc)
     assert params[10] == datetime.fromtimestamp(1796800000, tz=timezone.utc)
     assert params[11] == datetime(2026, 12, 9, 4, tzinfo=timezone.utc)
+
+def test_postgres_quote_insert_prefers_explicit_receipt_timestamp(monkeypatch):
+    from app.db import PostgresStore
+
+    store = object.__new__(PostgresStore)
+    captured = {}
+
+    def fake_run(sql, params, mode):
+        captured["params"] = params
+        return (1,)
+
+    monkeypatch.setattr(store, "_run", fake_run)
+    store.add_option_quote_observations([{
+        "signal_id": 7,
+        "instrument_key": "NSE_FO|TEST",
+        "quote_timestamp": "2026-12-09T04:00:00Z",
+        "quote_received_at": "2026-12-09T04:00:02Z",
+        "exchange_trade_timestamp": "2026-12-09T03:59:59Z",
+    }])
+    params = captured["params"]
+    assert params[8] == datetime(2026, 12, 9, 4, 0, tzinfo=timezone.utc)
+    assert params[9] == datetime(2026, 12, 9, 4, 0, 2, tzinfo=timezone.utc)
+    assert params[10] == datetime(2026, 12, 9, 3, 59, 59, tzinfo=timezone.utc)
