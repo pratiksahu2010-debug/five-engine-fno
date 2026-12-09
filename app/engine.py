@@ -744,7 +744,7 @@ class Engine:
                     diag.setdefault("delivery_errors", Counter())["telegram_retry_failed"] += 1
             except Exception as exc:
                 self.store.mark_notification(item["id"], False, str(exc))
-                diag["rejects"]["telegram_retry_failed"] += 1
+                diag.setdefault("delivery_errors", Counter())["telegram_retry_failed"] += 1
 
     def run_boundary(self, now: datetime, only: Optional[str] = None, force: bool = False) -> dict:
         if not self.lock.acquire(blocking=False):
