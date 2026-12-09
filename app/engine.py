@@ -991,10 +991,15 @@ class Engine:
                         continue
                     # Count directional setups before strategy filters so CALL/PUT
                     # silence can be separated from missing market data and rule rejects.
-                    if features.ema9 > features.ema21 and features.close > features.vwap:
-                        diag["directional_candidates"]["call"] += 1
-                    elif features.ema9 < features.ema21 and features.close < features.vwap:
-                        diag["directional_candidates"]["put"] += 1
+                    ema9 = getattr(features, "ema9", None)
+                    ema21 = getattr(features, "ema21", None)
+                    close = getattr(features, "close", None)
+                    vwap = getattr(features, "vwap", None)
+                    if all(value is not None for value in (ema9, ema21, close, vwap)):
+                        if ema9 > ema21 and close > vwap:
+                            diag["directional_candidates"]["call"] += 1
+                        elif ema9 < ema21 and close < vwap:
+                            diag["directional_candidates"]["put"] += 1
                     try:
                         signal, reason = strategy.evaluate(state.info, frame, features, Ctx(ignore_time=force))
                     except Exception as exc:
