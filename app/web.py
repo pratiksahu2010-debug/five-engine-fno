@@ -14,7 +14,7 @@ from datetime import datetime, time, timedelta
 import requests
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from . import config, scheduler
 from .config import ADMIN_TOKEN, IST
@@ -326,6 +326,12 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Two-Engine NSE F&O Signal Bot", version="1.0.0", lifespan=lifespan)
+
+
+@app.api_route("/ping", methods=["GET", "HEAD"], include_in_schema=False)
+def ping():
+    """Silent Render keep-alive endpoint; never initializes or touches bot services."""
+    return Response(status_code=200)
 
 
 @app.head("/")
