@@ -96,7 +96,8 @@ def test_engine_a_fails_closed_when_open_signal_state_is_unavailable(monkeypatch
     result = engine.run_boundary(now)
     assert called == []
     assert result["A"]["scope"] == "open_signals_unavailable"
-    assert result["A"]["rejects"]["open_signals_read_failed"] == 1
+    assert result["A"]["system_errors"]["open_signals_read_failed"] == 1
+    assert "open_signals_read_failed" not in result["A"]["rejects"]
 
 
 

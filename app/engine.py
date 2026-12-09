@@ -616,7 +616,7 @@ class Engine:
                 if status in ("OPEN", "TP1"):
                     active_rows.append(row)
             except Exception:
-                diag["rejects"]["outcome_tracking_error"] += 1
+                diag.setdefault("tracking_errors", Counter())["outcome_tracking_error"] += 1
                 log.exception("outcome tracking write failed for signal id=%s", row.get("id"))
                 # A tracking failure must fail closed: do not stack a new A alert
                 # on top of a signal whose actual state could not be confirmed.
@@ -749,10 +749,8 @@ class Engine:
                 try:
                     recorder(observations)
                 except Exception:
-                    rejects = diag.setdefault("rejects", {})
-                    rejects["option_quote_observation_storage_error"] = (
-                        rejects.get("option_quote_observation_storage_error", 0) + 1
-                    )
+                    tracking_errors = diag.setdefault("tracking_errors", Counter())
+                    tracking_errors["option_quote_observation_storage_error"] += 1
                     log.exception("could not persist timestamped option quote observations")
             else:
                 log.debug("option quote tape unavailable on this store; skipping research observations")
@@ -764,7 +762,7 @@ class Engine:
             try:
                 self.store.update_option_tracking(row["id"], updated)
             except Exception:
-                diag["rejects"]["option_tracking_storage_error"] += 1
+                diag.setdefault("tracking_errors", Counter())["option_tracking_storage_error"] += 1
                 log.exception("could not persist option premium metrics for signal id=%s", row.get("id"))
 
     def _deliver_pending(self, diag: dict):
@@ -783,10 +781,10 @@ class Engine:
                 ok = bool(self.notify(item["text"], signal_id=item["id"]))
                 self.store.mark_notification(item["id"], ok, None if ok else "Telegram delivery failed")
                 if not ok:
-                    diag["rejects"]["telegram_retry_failed"] += 1
+                    diag.setdefault("delivery_errors", Counter())["telegram_retry_failed"] += 1
             except Exception as exc:
                 self.store.mark_notification(item["id"], False, str(exc))
-                diag["rejects"]["telegram_retry_failed"] += 1
+                diag.setdefault("delivery_errors", Counter())["telegram_retry_failed"] += 1
 
     def run_boundary(self, now: datetime, only: Optional[str] = None, force: bool = False) -> dict:
         if not self.lock.acquire(blocking=False):
@@ -870,10 +868,15 @@ class Engine:
                     "symbols": len(self.states), "loaded": len(prepared), "fresh": len(prepared),
                     "data_rejects": dict(data_rejects),
                     "data_unavailable": dict(data_unavailable),
-                    "signals": 0, "rejects": {}, "errors": [], "fetch_seconds": fetch_seconds,
+                    "signals": 0, "rejects": {}, "tracking_errors": {},
+                    "system_errors": {}, "delivery_errors": {},
+                    "errors": [], "fetch_seconds": fetch_seconds,
                     "evaluate_seconds": 0.0, "dispatch_seconds": 0.0,
                 }
                 diag["rejects"] = Counter()
+                diag["tracking_errors"] = Counter()
+                diag["system_errors"] = Counter()
+                diag["delivery_errors"] = Counter()
                 self.diag[module_id] = diag
                 if not ENGINE_ENABLED.get(module_id, False):
                     diag["scope"] = "disabled"
@@ -912,7 +915,7 @@ class Engine:
                                 recent_closed, now=now
                             )
                         except Exception:
-                            diag["rejects"]["recent_closed_quote_restore_failed"] += 1
+                            diag.setdefault("tracking_errors", Counter())["recent_closed_quote_restore_failed"] += 1
                             log.exception(
                                 "could not restore recent closed option signals for engine %s",
                                 module_id,
@@ -925,7 +928,7 @@ class Engine:
                 # creating a potentially overlapping alert.
                 if module_id == "A" and not open_rows_loaded:
                     diag["scope"] = "open_signals_unavailable"
-                    diag["rejects"]["open_signals_read_failed"] += max(1, len(prepared))
+                    diag.setdefault("system_errors", Counter())["open_signals_read_failed"] += max(1, len(prepared))
                     output[module_id] = diag
                     continue
                 evaluate_started = _time.monotonic()
@@ -937,7 +940,7 @@ class Engine:
                     ) or []
                     module_open_rows.extend(active_rows)
                     if self.scanner_lease.lost:
-                        diag["rejects"]["scanner_lease_lost"] += 1
+                        diag.setdefault("system_errors", Counter())["scanner_lease_lost"] += 1
                         break
                     if self.paused and not force:
                         diag["scope"] = "paused"
@@ -958,7 +961,7 @@ class Engine:
                     try:
                         signal, reason = strategy.evaluate(state.info, frame, features, Ctx(ignore_time=force))
                     except Exception as exc:
-                        diag["rejects"]["evaluation_error"] += 1
+                        diag.setdefault("system_errors", Counter())["evaluation_error"] += 1
                         diag["errors"].append(f"{symbol}:{type(exc).__name__}:{str(exc)[:100]}")
                         log.exception("engine %s evaluation failed for %s", module_id, symbol)
                         continue
@@ -987,17 +990,25 @@ class Engine:
             self._deliver_pending({"rejects": Counter()})
             self.last_cycle_result = {
                 module: {
-                    key: (dict(value) if key in ("rejects", "data_rejects", "data_unavailable") else value)
+                    key: (
+                        dict(value) if key in (
+                            "rejects", "data_rejects", "data_unavailable",
+                            "tracking_errors", "system_errors", "delivery_errors",
+                        ) else value
+                    )
                     for key, value in diag.items()
-                    if key in ("scope", "symbols", "loaded", "fresh", "signals",
-                               "data_rejects", "data_unavailable", "rejects",
-                               "duration_seconds", "fetch_seconds", "evaluate_seconds")
+                    if key in (
+                        "scope", "symbols", "loaded", "fresh", "signals",
+                        "data_rejects", "data_unavailable", "rejects",
+                        "tracking_errors", "system_errors", "delivery_errors",
+                        "duration_seconds", "fetch_seconds", "evaluate_seconds",
+                    )
                 }
                 for module, diag in output.items() if isinstance(diag, dict)
             }
             total_expected = len(self.states)
             fresh = len(prepared)
-            if total_expected and fresh >= max(1, int(total_expected * 0.90)):
+            if total_expected and fresh == total_expected:
                 self.last_successful_cycle_at = datetime.now(IST).isoformat(timespec="seconds")
                 self.last_cycle_error = ""
             else:
