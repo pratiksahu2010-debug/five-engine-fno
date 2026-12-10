@@ -23,7 +23,8 @@ def evaluate(info: SymbolInfo, df: pd.DataFrame, f: Features, ctx: Ctx | None = 
             f.rsi, f.pdi, f.mdi, f.rvol
     )) or f.atr <= 0 or f.atr_pct < 0 or f.close <= 0 or f.vwap <= 0):
         return None, "invalid_market_data"
-    if not math.isfinite(f.adx) or f.adx < 30:
+    # Approved HYBRID adjustment: ADX floor 28. All other filters unchanged.
+    if not math.isfinite(f.adx) or f.adx < 28:
         return None, "adx_min"
     ema_gap_pct = abs(f.ema9 - f.ema21) / f.close * 100.0
     if ema_gap_pct > 0.05:
