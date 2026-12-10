@@ -124,6 +124,8 @@ def evaluate_setup(
         return None, "insufficient_history", {}
     if any(column not in df.columns for column in required):
         return None, "missing_indicator_columns", {}
+    if "complete" in df.columns and not bool(df["complete"].iloc[-1]):
+        return None, "incomplete_signal_candle", {}
     values = (f.open, f.high, f.low, f.close, f.ema9, f.ema21, f.vwap,
               f.rsi, f.adx, f.pdi, f.mdi, f.atr)
     if not all(math.isfinite(float(value)) for value in values) or f.atr <= 0:
@@ -226,8 +228,10 @@ def build_next_open_signal(
     method = stop_method.lower()
     if method in ("fixed_atr", "candidate_default") and side > 0:
         stop = entry - config.call_fixed_stop_atr * atr
-    elif method in ("fixed_atr", "candidate_default") and side < 0:
-        stop = setup.swing_high + config.put_swing_buffer_atr * atr
+    elif method == "candidate_default" and side < 0:
+        stop = setup.signal_high + config.put_swing_buffer_atr * atr
+    elif method == "fixed_atr":
+        stop = entry - side * 2.0 * atr
     elif method == "swing_atr":
         stop = setup.swing_low - config.put_swing_buffer_atr * atr if side > 0 else (
             setup.swing_high + config.put_swing_buffer_atr * atr
