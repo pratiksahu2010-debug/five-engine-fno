@@ -54,10 +54,10 @@ class EngineAV2Config:
     def from_env(cls) -> "EngineAV2Config":
         return cls(
             pullback_atr=_float("A2_PULLBACK_ATR", 0.10),
-            call=SideConfig(55.0, None, _float("A2_CALL_ADX_MIN", 25.0),
+            call=SideConfig(_float("A2_CALL_RSI_MIN", 55.0), None, _float("A2_CALL_ADX_MIN", 25.0),
                             _float("A2_CALL_RVOL_MIN", 1.50),
                             _float("A2_CALL_MAX_VWAP_ATR", 1.50)),
-            put=SideConfig(None, 50.0, _float("A2_PUT_ADX_MIN", 30.0),
+            put=SideConfig(None, _float("A2_PUT_RSI_MAX", 50.0), _float("A2_PUT_ADX_MIN", 30.0),
                            _float("A2_PUT_RVOL_MIN", 1.20),
                            _float("A2_PUT_MAX_VWAP_ATR", 2.00)),
             rvol_period=max(2, int(_float("A2_RVOL_PERIOD", 20))),
@@ -67,6 +67,7 @@ class EngineAV2Config:
             call_fixed_stop_atr=_float("A2_CALL_STOP_ATR", 2.00),
             put_swing_buffer_atr=_float("A2_PUT_SWING_BUFFER_ATR", 0.10),
             target_r=_float("A2_TARGET_R", 1.00),
+            max_signal_range_atr=_float("A2_MAX_SIGNAL_RANGE_ATR", 1.50),
             max_signal_range_atr=_float("A2_MAX_SIGNAL_RANGE_ATR", 1.50),
         )
 
