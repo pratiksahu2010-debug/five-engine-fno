@@ -16,7 +16,7 @@ def case(side=1, volume=1800.0):
     ema9, ema21 = (100.1, 100.0) if side > 0 else (99.9, 100.0)
     vwap = 99.8 if side > 0 else 100.2
     op = 100.0 if side > 0 else 100.0
-    high, low = (100.5, 99.9) if side > 0 else (100.1, 99.5)
+    high, low = (100.5, 99.9) if side > 0 else (100.2, 99.5)
     frame = pd.DataFrame({
         "open": [100.0] * 24 + [op],
         "high": [100.2] * 24 + [high],
@@ -128,3 +128,12 @@ def test_v2_score_threshold_cannot_bypass_mandatory_conditions():
     assert setup is None
     assert "di" in reason
     assert checks["di"] is False
+
+
+def test_v2_rejects_explicitly_incomplete_latest_candle():
+    frame, features, _ = case(1)
+    frame["complete"] = True
+    frame.iloc[-1, frame.columns.get_loc("complete")] = False
+    setup, reason, _ = evaluate_setup(frame, features)
+    assert setup is None
+    assert reason == "incomplete_signal_candle"
