@@ -30,6 +30,18 @@ def case(side=1):
     return df, f, SymbolInfo("RELIANCE", "NSE_EQ|RELIANCE", "HYBRID", tick=0.05)
 
 
+def test_hybrid_adx_floor_is_28_and_other_filters_remain_active():
+    for side in (1, -1):
+        df, f, info = case(side)
+        f.adx = 28.0
+        sig, reason = evaluate(info, df, f, Ctx())
+        assert reason is None and sig is not None
+
+        f.adx = 27.99
+        sig, reason = evaluate(info, df, f, Ctx())
+        assert sig is None and reason == "adx_min"
+
+
 def test_hybrid_call_requires_rvol_and_vwap_distance():
     df, f, info = case(1)
     sig, reason = evaluate(info, df, f, Ctx())
