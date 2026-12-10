@@ -68,7 +68,6 @@ class EngineAV2Config:
             put_swing_buffer_atr=_float("A2_PUT_SWING_BUFFER_ATR", 0.10),
             target_r=_float("A2_TARGET_R", 1.00),
             max_signal_range_atr=_float("A2_MAX_SIGNAL_RANGE_ATR", 1.50),
-            max_signal_range_atr=_float("A2_MAX_SIGNAL_RANGE_ATR", 1.50),
         )
 
 
