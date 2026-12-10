@@ -82,6 +82,10 @@ class Setup:
     vwap_extension_atr: float
     swing_low: float
     swing_high: float
+    ema21: float
+    atr_pct: float
+    signal_low: float
+    signal_high: float
     checks: dict[str, bool]
     reasons: list[str]
 
@@ -195,6 +199,7 @@ def evaluate_setup(
         score=score, rvol=rvol, vwap_extension_atr=extension,
         swing_low=float(df["low"].iloc[-3:].min()),
         swing_high=float(df["high"].iloc[-3:].max()),
+        ema21=f.ema21, atr_pct=f.atr_pct, signal_low=low, signal_high=high,
         checks=checks, reasons=reasons,
     )
     return setup, None, checks
@@ -228,11 +233,10 @@ def build_next_open_signal(
             setup.swing_high + config.put_swing_buffer_atr * atr
         )
     elif method == "ema21":
-        stop = setup.signal_close - side * abs(setup.signal_close - entry) - side * (
-            config.put_swing_buffer_atr * atr
-        )
+        stop = setup.ema21 - 0.1 * atr if side > 0 else setup.ema21 + 0.1 * atr
     elif method == "atr_adaptive":
-        stop = entry - side * max(config.stop_min_atr, min(config.stop_max_atr, 1.5)) * atr
+        adaptive_atr = max(config.stop_min_atr, min(config.stop_max_atr, 1.0 + 0.5 * max(0.0, setup.atr_pct)))
+        stop = entry - side * adaptive_atr * atr
     elif method == "hybrid":
         structural = setup.swing_low - 0.1 * atr if side > 0 else setup.swing_high + 0.1 * atr
         atr_stop = entry - side * 1.5 * atr
